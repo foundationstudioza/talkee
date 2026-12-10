@@ -884,6 +884,13 @@ mod tests {
         let (b, b_port) = listen(&b_store, &b_dev);
         join(&b_store, &b.device, &a.invite_link("127.0.0.1", a_port).unwrap()).unwrap();
         join(&c_store, &c_dev, &b.invite_link("127.0.0.1", b_port).unwrap()).unwrap();
+        // The server learns about the phone from the PC in the background; wait for it, or the
+        // first send may go through the PC as well (seen on slower machines).
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while Peers::load(&a_store).unwrap().get("file-phone").is_none() {
+            assert!(std::time::Instant::now() < deadline, "the server never learned about the phone");
+            std::thread::sleep(Duration::from_millis(50));
+        }
 
         let src = c_store.root().join("photo.jpg");
         let data: Vec<u8> = (0..crate::files::CHUNK * 3 + 17).map(|i| (i % 253) as u8).collect();
