@@ -6,6 +6,8 @@
 //! * `talkeed forget`   unpair a device; its key stops working at once
 //! * `talkeed rename`   change the name other devices see
 //! * `talkeed service`  install and start the systemd user service
+//! * `talkeed send`     send a file to a paired device
+//! * `talkeed inbox`    list files other devices sent here (they land in `~/Talkee/inbox`)
 //!
 //! State lives in `~/.config/talkee` (`device.json`, and `mesh.dat` with mode 0600: it holds keys).
 #![forbid(unsafe_code)]
@@ -17,7 +19,8 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 use talkee_mesh::node::{self, Handler, Node};
-use talkee_mesh::{Device, Kind, Peer, Peers, MESH_PORT};
+use talkee_mesh::files::{self, Inbox};
+use talkee_mesh::{Capability, Device, Kind, Peer, Peers, MESH_PORT};
 use talkee_store::Store;
 
 #[derive(Parser)]
@@ -53,11 +56,21 @@ enum Command {
     Rename { name: String },
     /// Install and start the systemd user service.
     Service,
+    /// Send a file to a paired device (by name or id).
+    Send {
+        file: std::path::PathBuf,
+        who: String,
+    },
+    /// List the files other devices sent here, newest first.
+    Inbox {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
 }
 
 fn main() -> Result<()> {
     let store = Store::open()?;
-    let device = Device::load_or_create(&store, Kind::Server, &[])?;
+    let device = Device::load_or_create(&store, Kind::Server, &[Capability::Files])?;
     match Cli::parse().command {
         Command::Run { port } => run(store, device, port),
         Command::Pair { host, port, no_qr } => pair(store, device, host, port, no_qr),
@@ -65,6 +78,8 @@ fn main() -> Result<()> {
         Command::Forget { who } => forget(&store, &who),
         Command::Rename { name } => rename(&store, device, &name),
         Command::Service => service(),
+        Command::Send { file, who } => send(&store, &device, &file, &who),
+        Command::Inbox { limit } => inbox(&store, limit),
     }
 }
 
@@ -103,18 +118,71 @@ fn run(store: Store, device: Device, port: u16) -> Result<()> {
     let node = Arc::new(node);
     // Introductions and addresses travel at every sync, so devices stay joined up by themselves.
     node::spawn_sync(node.clone(), std::time::Duration::from_secs(60));
-    node::serve(node, listener, Arc::new(Server))
+    let inbox = Inbox::new(inbox_dir()?, node.store.root())
+        .on_received(|r| println!("received {} ({} bytes) from {}", r.name, r.size, r.from));
+    node::serve(node, listener, Arc::new(Server { inbox }))
+}
+
+/// Where files from other devices land: `~/Talkee/inbox`.
+fn inbox_dir() -> Result<std::path::PathBuf> {
+    let home = std::env::var("HOME").context("no HOME")?;
+    Ok(std::path::Path::new(&home).join("Talkee").join("inbox"))
 }
 
 /// Operations a server adds.
-struct Server;
+struct Server {
+    inbox: Inbox,
+}
 
 impl Handler for Server {
-    fn handle(&self, _peer: &Peer, op: &str, _body: &Value) -> Result<Option<Value>> {
+    fn handle(&self, peer: &Peer, op: &str, body: &Value) -> Result<Option<Value>> {
+        if op.starts_with("files.") {
+            return self.inbox.handle(peer, op, body);
+        }
         Ok(match op {
             "system.status" => Some(status()),
             _ => None,
         })
+    }
+}
+
+fn send(store: &Store, me: &Device, file: &std::path::Path, who: &str) -> Result<()> {
+    let mut resolve = |id: &str, t: std::time::Duration| talkee_discovery::mesh::resolve_mesh_peer(id, t);
+    let started = std::time::Instant::now();
+    let mut last = 0;
+    let sent = files::send_to_peer(store, &me.name, who, file, &mut resolve, &mut |p| {
+        let pct = (p.done * 100).checked_div(p.size).unwrap_or(100);
+        if pct >= last + 10 || pct == 100 {
+            last = pct;
+            eprint!("\r{pct:>3}%  {} of {} MB", p.done >> 20, p.size >> 20);
+        }
+        true
+    })?;
+    eprintln!();
+    if sent.queued {
+        println!("{who} is a phone: the file waits here until Talkee on it collects it (when it is open).");
+        return Ok(());
+    }
+    println!("Sent. Saved on {who} as {} ({:.1} s).", sent.path, started.elapsed().as_secs_f32());
+    Ok(())
+}
+
+fn inbox(store: &Store, limit: usize) -> Result<()> {
+    let list = files::recent(store.root(), limit);
+    if list.is_empty() {
+        println!("Nothing received yet. Files land in {}.", inbox_dir()?.display());
+    }
+    for r in list {
+        println!("{:<40} {:>10}  from {:<20} {}", r.name, human(r.size), r.from, ago(r.at));
+    }
+    Ok(())
+}
+
+fn human(n: u64) -> String {
+    match n {
+        0..=1023 => format!("{n} B"),
+        1024..=1048575 => format!("{:.0} KB", n as f64 / 1024.0),
+        _ => format!("{:.1} MB", n as f64 / 1048576.0),
     }
 }
 

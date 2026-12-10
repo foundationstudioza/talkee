@@ -16,12 +16,13 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
+use talkee_mesh::files::{self, Inbox, Progress, Received, Sent};
 use talkee_mesh::node::{self, Handler, Node};
 use talkee_mesh::{Capability, Device, Kind, Peer, Peers, MESH_PORT};
 use talkee_store::Store;
 
 /// What this PC can do for other devices.
-const CAPS: &[Capability] = &[Capability::Mic, Capability::Dictate, Capability::TypeAtCursor];
+const CAPS: &[Capability] = &[Capability::Mic, Capability::Dictate, Capability::TypeAtCursor, Capability::Files];
 
 /// This PC's identity, made on first use.
 pub fn this_device(store: &Store) -> Result<Device> {
@@ -34,11 +35,29 @@ pub fn this_device(store: &Store) -> Result<Device> {
 /// Answers the operations this PC adds to the built-in ones.
 pub struct PcHandler {
     dir: PathBuf,
+    inbox: Inbox,
+}
+
+/// Where files from other devices land: `Downloads\Talkee`.
+pub fn inbox_dir() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    home.join("Downloads").join("Talkee")
 }
 
 impl PcHandler {
+    /// `dir` is Talkee's config folder (settings, the list of received files).
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self::with_inbox(dir, inbox_dir())
+    }
+
+    pub fn with_inbox(dir: PathBuf, files_to: PathBuf) -> Self {
+        let inbox = Inbox::new(files_to, &dir).on_received(|r| {
+            println!("mesh: received a file ({} bytes) from {}", r.size, r.from);
+        });
+        Self { dir, inbox }
     }
 
     /// `dictation.status`: is dictation on, is cleanup on, and the minutes used today.
@@ -54,7 +73,10 @@ impl PcHandler {
 }
 
 impl Handler for PcHandler {
-    fn handle(&self, _peer: &Peer, op: &str, _body: &Value) -> Result<Option<Value>> {
+    fn handle(&self, peer: &Peer, op: &str, body: &Value) -> Result<Option<Value>> {
+        if op.starts_with("files.") {
+            return self.inbox.handle(peer, op, body);
+        }
         Ok(match op {
             "dictation.status" => Some(self.dictation_status()),
             _ => None,
@@ -165,6 +187,20 @@ impl Devices {
             .map_err(|_| anyhow!("Could not make an invite."))
     }
 
+    /// Files other devices sent this PC, newest first.
+    pub fn received(&self, limit: usize) -> Vec<Received> {
+        files::recent(self.store.root(), limit)
+    }
+
+    /// Sends a file to a paired device, directly or through another one. Blocks: call from a thread.
+    /// `progress` returning `false` cancels.
+    pub fn send(&self, id: &str, path: &std::path::Path, progress: &mut dyn FnMut(Progress) -> bool) -> Result<Sent> {
+        let me = this_device(&self.store).map_err(|_| anyhow!("This PC's device identity could not be read."))?;
+        let mut resolve = |id: &str, t: std::time::Duration| talkee_discovery::mesh::resolve_mesh_peer(id, t);
+        files::send_to_peer(&self.store, &me.name, id, path, &mut resolve, progress)
+            .map_err(|e| anyhow!(plain_send_error(&format!("{e:#}"))))
+    }
+
     /// Pairs with the device that printed `link`. Blocks on the network: call from a thread.
     pub fn join(&self, link: &str) -> Result<PeerRow> {
         let me = this_device(&self.store).map_err(|_| anyhow!("This PC's device identity could not be read."))?;
@@ -190,6 +226,26 @@ pub fn plain_join_error(raw: &str) -> String {
         "That is not a Talkee pairing link. It starts with talkee://pair".into()
     } else {
         "Pairing did not work. Make a new link on the other device and try again.".into()
+    }
+}
+
+/// Turns a send failure into a sentence for a person.
+pub fn plain_send_error(raw: &str) -> String {
+    let r = raw.to_ascii_lowercase();
+    if r.contains("cancelled") {
+        "Cancelled.".into()
+    } else if r.contains("cannot be reached") || r.contains("connecting to") || r.contains("no address") {
+        "Could not reach that device, directly or through another one. Is it on and is Talkee running?".into()
+    } else if r.contains("declined") {
+        raw.rsplit("declined: ").next().map(|w| format!("The other device said no: {w}.")).unwrap_or_else(|| "The other device said no.".into())
+    } else if r.contains("damaged") {
+        "The file arrived damaged. Send it again.".into()
+    } else if r.contains("unknown") || r.contains("not known") {
+        "That device's Talkee is too old to receive files. Update it first.".into()
+    } else if r.contains("reading") || r.contains("opening") || r.contains("not a file") {
+        "That file could not be read on this PC.".into()
+    } else {
+        "Sending failed. Try again.".into()
     }
 }
 

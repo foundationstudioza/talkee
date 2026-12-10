@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'send.dart';
+
 /// Same channel as the rest of the app (`TalkeePlugin.kt`). Keys never come through it: the engine
 /// describes a device by id, name, kind and capabilities only.
 const MethodChannel _mesh = MethodChannel('net.talkee/capture');
@@ -178,6 +180,16 @@ class _DevicesScreenState extends State<DevicesScreen> {
         title: const Text('Devices'),
         backgroundColor: Colors.transparent,
         elevation: 0,
+        actions: [
+          IconButton(
+            key: const Key('open-received'),
+            tooltip: 'Received files',
+            icon: const Icon(Icons.download_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const ReceivedScreen()),
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         child: devices == null

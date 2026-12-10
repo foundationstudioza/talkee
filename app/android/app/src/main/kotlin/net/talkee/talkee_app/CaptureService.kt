@@ -56,6 +56,7 @@ class CaptureService : Service() {
         startForegroundCompat()
         holdLocks()
         TalkeeEngine.start(applicationContext)
+        startCollecting()
         // Nothing to stream until the phone is paired, so no microphone notification either. A scan
         // pairs first and then starts this service again.
         if (!TalkeeEngine.hasLink()) stopSelf()
@@ -101,7 +102,28 @@ class CaptureService : Service() {
         return START_STICKY
     }
 
+    /** Files other devices left waiting for this phone, collected once a minute while this runs. */
+    private var collector: Thread? = null
+
+    private fun startCollecting() {
+        if (collector != null) return
+        collector = Thread({
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    if (MeshStore.peers(applicationContext).isNotEmpty()) {
+                        runCatching { PhoneInbox.collectAll(applicationContext) }
+                    }
+                    Thread.sleep(60_000)
+                }
+            } catch (_: InterruptedException) {
+                // Service stopped.
+            }
+        }, "talkee-files").apply { isDaemon = true; start() }
+    }
+
     override fun onDestroy() {
+        collector?.interrupt()
+        collector = null
         TalkeeEngine.stop()
         releaseLocks()
         super.onDestroy()

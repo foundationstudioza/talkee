@@ -464,6 +464,44 @@ A device is `{"id":"<32 hex>","name":"...","kind":"pc"|"phone"|"server","caps":[
 "version":"...","os":"...","addrs":["host:port",...]}`, with capabilities `mic`, `dictate`, `type-at-cursor`, `agents`,
 `files`. Keys are kept in `mesh.dat` (DPAPI on Windows; mode 0600 under `~/.config/talkee` on Linux).
 
+**Files.** Any device sends a file to any paired device with four requests (implemented in
+`talkee-mesh/src/files.rs`; the phone's sender is `MeshFiles.kt`):
+
+```
+files.offer  {xfer, name, size, sha256, from}  -> {accept: true, offset} | {accept: false, reason}
+files.chunk  {xfer, offset, data}               -> {offset}          (data: base64, at most 512 KiB)
+files.done   {xfer}                             -> {name, path}      (after the SHA-256 matches)
+files.cancel {xfer}                             -> {}
+```
+
+`xfer` is 32 hex: the first 16 bytes of SHA-256(`"talkee-xfer-v1"` ‖ file sha256 hex ‖ name), so
+the same file sent again has the same id. `offset` in the offer's answer is how much of that
+transfer the receiver already holds (a part file `.<sender id[..8]>-<xfer>.talkee-part` in its
+inbox folder), so a dropped link resumes. A chunk at the wrong offset is not written; the answer
+says where to continue. The file is renamed into place only once the hash matches, under a plain
+file name (no path, no reserved names) that does not overwrite an existing file (`name (2).ext`).
+Parts nobody touched for a day are deleted. `from` is the sender's own name: through a relay the
+caller is the relaying device, and the receiver records "phone (through pc)". Chunks go through
+`mesh.relay` like any request (base64 of 512 KiB is about 700 KB, inside the frame limit even when
+wrapped). Received files are listed in `inbox.jsonl` in the device's config folder. They land in
+`Downloads\Talkee` on a PC and `~/Talkee/inbox` on a server; the default size limit is 4 GiB. 
+
+A phone dials and never listens, so a file for a phone is not offered: the sender keeps it waiting
+(a record in `outbox/<phone id>/<xfer>.json` in its config folder, pointing at the file; nothing is
+copied) and the phone collects it when it connects (on opening the app, and once a minute while its
+service runs):
+
+```
+files.waiting {for?}               -> [{xfer, name, size, sha256, from, at}]   (never the sender's path)
+files.read    {for?, xfer, offset} -> {data}                                  (base64, at most 512 KiB)
+files.taken   {for?, xfer}         -> {}                                      (after the phone checked the hash)
+```
+
+`for` is the phone's own id: through a relay the caller is the relaying device, so the phone names
+whose queue it means (every peer belongs to the same owner). A record is dropped after a week, or as
+soon as its file has gone or changed size. The phone saves into Download/Talkee (MediaStore; on
+Android 8 and 9, the app's own folder).
+
 **Finding a peer again.** Every mesh node advertises `_talkee-mesh._tcp.local.` (separate from the
 microphone's `_talkee._tcp`) with the SRV port = the mesh port and TXT records `id` (32 hex device
 id), `n` (name, at most 100 bytes), `k` (`pc`/`phone`/`server`), `v` (mesh version). No key and no

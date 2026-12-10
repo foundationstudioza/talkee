@@ -4,11 +4,13 @@
 //! * [`peers`]: the devices this one is paired with, one key per pair, and pending invites.
 //! * [`wire`]: the link between two devices: a mutual challenge/response over the pair's key, then
 //!   AES-256-GCM frames carrying JSON requests and responses with ids.
+//! * [`files`]: sending files between devices (offer, chunks, done), resumable and checked.
 //! * [`node`]: serving requests ([`node::serve`]) and making them ([`node::Client`]).
 //!
 //! No platform code: the store decides how secrets are protected on each OS.
 #![forbid(unsafe_code)]
 
+pub mod files;
 pub mod identity;
 pub mod node;
 pub mod peers;

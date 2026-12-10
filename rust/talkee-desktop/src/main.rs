@@ -46,6 +46,7 @@ mod setup;
 mod shell;
 mod settings;
 mod single;
+mod send_window;
 mod state;
 #[cfg(windows)]
 mod tray;
@@ -658,6 +659,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         };
         return match window::run(port, token) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("talkee-app: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    // `talkee-app --send <file>...`: pick a paired device and send it the files (the Send to menu).
+    if argv.first().map(String::as_str) == Some("--send") {
+        let _ = logging::init(false);
+        let files = argv[1..].iter().map(std::path::PathBuf::from).filter(|p| p.is_file()).collect();
+        return match send_window::run(files) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("talkee-app: {e:#}");

@@ -130,6 +130,27 @@ The phone joins too: scan the `talkeed pair` link (the same scanner as the micro
 server appears under the devices icon at the top left of the app, where **Status** asks it how it
 is and **Forget** deletes the phone's key for it. The keys sit in the Android Keystore.
 
+## Sending files (beta)
+
+Send a file from any of your devices to any other: PC, phone, Linux server.
+
+* **PC:** right-click a file in Explorer > **Send to** > **Talkee device**, or drop files on the Talkee
+  window, and pick the device. Files you receive land in `Downloads\Talkee`; the window's *Files*
+  card lists the last few.
+* **Phone:** in any app, **Share** > **Talkee**, then pick the device. Received files: the download
+  icon on the devices screen.
+* **Server:** `talkeed send <file> <device>`; `talkeed inbox` lists what arrived in `~/Talkee/inbox`.
+* From a terminal on the PC: `talkee mesh send <file> <device>` and `talkee mesh inbox`.
+
+Files travel over the same encrypted mesh link as everything else, in 512 KB pieces, and go through
+another of your devices when two cannot reach each other. A transfer that is cut off carries on from
+where it stopped when you send the same file again, and every file is checked (SHA-256) before it is
+saved.
+
+The phone only dials out, so a file sent *to* the phone waits on the sending device until the phone
+collects it: when you open Talkee, and once a minute while it is streaming. It lands in
+Download/Talkee with a notification; the devices screen has a *Received files* list.
+
 ## How it works
 
 ```

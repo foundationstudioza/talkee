@@ -302,4 +302,10 @@ class MeshTests {
         val round = MeshPeers.decode(MeshPeers.encode(out)).first { it.name == "pc" }
         assertArrayEquals(k1, round.oldKey)
     }
+
+    @Test
+    fun transferIdMatchesRust() {
+        // Same vector as `transfer_id_matches_the_phone` in talkee-mesh/src/files.rs.
+        assertEquals("674fda200fcb02127562f48eefb46097", MeshFiles.xferId("ab".repeat(32), "photo 1.jpg"))
+    }
 }

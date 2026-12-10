@@ -54,6 +54,26 @@ pub struct Peer {
     pub last_seen: u64,
 }
 
+#[cfg(test)]
+impl Peer {
+    /// A peer with a made-up id derived from its name and no usable key, for tests.
+    pub(crate) fn for_test(name: &str, kind: Kind) -> Self {
+        use sha2::Digest;
+        Self {
+            id: hex::encode(&sha2::Sha256::digest(name.as_bytes())[..16]),
+            name: name.into(),
+            kind,
+            caps: Vec::new(),
+            key: String::new(),
+            old_key: None,
+            addr: None,
+            alt_addrs: Vec::new(),
+            paired_at: 0,
+            last_seen: 0,
+        }
+    }
+}
+
 impl std::fmt::Debug for Peer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Peer")

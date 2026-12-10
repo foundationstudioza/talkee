@@ -204,6 +204,43 @@ class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                     }
                 }
             }
+            // Files shared to Talkee from another app (Share > Talkee), by name.
+            "sharedFiles" -> result.success(SharedFiles.names(context))
+            "sharedClear" -> {
+                SharedFiles.clear()
+                result.success(null)
+            }
+            // Starts sending the shared files to a device; progress comes from "sendState".
+            "sendShared" -> {
+                val all = MeshStore.peers(context)
+                val peer = all.firstOrNull { it.id == call.argument<String>("id") }
+                if (peer == null) {
+                    result.error("unknown-device", "that device is not on this phone any more", null)
+                } else {
+                    result.success(SharedFiles.start(context, peer, all, MeshStore.deviceName()))
+                }
+            }
+            "sendState" -> result.success(SharedFiles.state())
+            // Files other devices left for this phone: collect now (answers how many arrived),
+            // list them, open one.
+            "collectFiles" -> background("talkee-collect") {
+                val n = runCatching { PhoneInbox.collectAll(context) }.getOrDefault(0)
+                handler.post { result.success(n) }
+            }
+            "receivedFiles" -> result.success(PhoneInbox.received(context))
+            "openReceived" -> {
+                val uri = call.argument<String>("uri")?.takeIf { it.isNotEmpty() }
+                if (uri == null) {
+                    result.success(false)
+                } else {
+                    val ok = runCatching { context.startActivity(PhoneInbox.openIntent(Uri.parse(uri))) }.isSuccess
+                    result.success(ok)
+                }
+            }
+            "sendCancel" -> {
+                SharedFiles.cancel()
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

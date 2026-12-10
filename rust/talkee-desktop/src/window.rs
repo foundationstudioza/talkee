@@ -153,6 +153,8 @@ struct App {
     dictation: DictationPanel,
     /// The devices card.
     devices: DevicesPanel,
+    /// Files other devices sent this PC.
+    inbox: InboxPanel,
 }
 
 impl App {
@@ -211,6 +213,7 @@ impl App {
             show_code: None,
             dictation: DictationPanel::load(),
             devices: DevicesPanel::load(),
+            inbox: InboxPanel::load(),
         }
     }
 
@@ -249,6 +252,13 @@ impl eframe::App for App {
             }
         }
         let open = *self.show_code.get_or_insert(!status.paired);
+
+        // Files dropped on the window: ask where to send them, in the send window.
+        let dropped: Vec<std::path::PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if !dropped.is_empty() {
+            let _ = crate::send_window::spawn(&dropped);
+        }
 
         egui::CentralPanel::default()
             .frame(Frame::default().fill(BG).inner_margin(Margin::symmetric(22, 18)))
@@ -317,6 +327,9 @@ impl eframe::App for App {
 
                     ui.add_space(20.0);
                     devices_card(ui, &mut self.devices);
+
+                    ui.add_space(20.0);
+                    inbox_card(ui, &mut self.inbox);
 
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
@@ -633,7 +646,8 @@ pub fn run(port: u16, token: String) -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Talkee")
             .with_inner_size([420.0, 760.0])
-            .with_min_inner_size([360.0, 520.0]),
+            .with_min_inner_size([360.0, 520.0])
+            .with_drag_and_drop(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -642,6 +656,102 @@ pub fn run(port: u16, token: String) -> Result<()> {
         Box::new(move |cc| Ok(Box::new(App::new(cc, port, token)))),
     )
     .map_err(|e| anyhow!("the window failed: {e}"))
+}
+
+/// The inbox card's state: the list of received files, re-read every few seconds (the tray process
+/// receives them and writes the list).
+struct InboxPanel {
+    devices: Option<crate::mesh::Devices>,
+    rows: Vec<talkee_mesh::files::Received>,
+    read: Instant,
+}
+
+impl InboxPanel {
+    fn load() -> Self {
+        let devices = crate::mesh::Devices::open().ok();
+        let rows = devices.as_ref().map(|d| d.received(5)).unwrap_or_default();
+        InboxPanel { devices, rows, read: Instant::now() }
+    }
+
+    fn poll(&mut self) {
+        if self.read.elapsed() > Duration::from_secs(3) {
+            if let Some(d) = &self.devices {
+                self.rows = d.received(5);
+            }
+            self.read = Instant::now();
+        }
+    }
+}
+
+/// Opens Explorer on `path`: the folder itself, or the folder with the file selected.
+fn show_in_explorer(path: &std::path::Path, select: bool) {
+    let mut cmd = Command::new("explorer.exe");
+    if select {
+        cmd.arg(format!("/select,{}", path.display()));
+    } else {
+        let _ = std::fs::create_dir_all(path);
+        cmd.arg(path);
+    }
+    let _ = cmd.spawn();
+}
+
+/// The inbox card: the last files other devices sent, and how to send one.
+fn inbox_card(ui: &mut egui::Ui, panel: &mut InboxPanel) {
+    panel.poll();
+    ui.ctx().request_repaint_after(Duration::from_secs(3));
+    ui.label(egui::RichText::new("Files").size(16.0).strong());
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(
+            "Files your devices send arrive in Downloads\\Talkee. To send one, drop it on this window, \
+             or right-click it in Explorer and choose Send to > Talkee device.",
+        )
+        .color(DIM)
+        .size(12.5),
+    );
+    ui.add_space(8.0);
+    Frame::default()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0_f32, LINE))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if panel.rows.is_empty() {
+                ui.label(egui::RichText::new("Nothing received yet.").color(DIM).size(12.5));
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            for row in &panel.rows {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(&row.name).size(13.5).strong());
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}  \u{b7}  from {}  \u{b7}  {}",
+                                crate::send_window::size_text(row.size),
+                                row.from,
+                                crate::mesh::ago(now, row.at)
+                            ))
+                            .color(DIM)
+                            .size(12.0),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Show").clicked() {
+                            show_in_explorer(std::path::Path::new(&row.path), true);
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+        });
+    ui.add_space(6.0);
+    if ui.button("Open the Talkee folder").clicked() {
+        show_in_explorer(&crate::mesh::inbox_dir(), false);
+    }
 }
 
 /// The devices card's state. Pairing dials the other device, which can take seconds, so it runs on

@@ -41,6 +41,8 @@ Source: "..\target\release\talkee-app.exe"; DestDir: "{app}"; DestName: "Talkee.
 [Icons]
 Name: "{userprograms}\Talkee"; Filename: "{app}\Talkee.exe"
 Name: "{userdesktop}\Talkee"; Filename: "{app}\Talkee.exe"; Tasks: desktopicon
+; Right-click a file > Send to > Talkee device: opens the window that picks the device.
+Name: "{usersendto}\Talkee device"; Filename: "{app}\Talkee.exe"; Parameters: "--send"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Talkee"; ValueData: """{app}\Talkee.exe"""; Flags: uninsdeletevalue; Tasks: startup

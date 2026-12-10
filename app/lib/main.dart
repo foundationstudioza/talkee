@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'devices.dart';
+import 'send.dart';
 
 /// Method channel exposed by `TalkeePlugin.kt`. Three verbs only: start, stop,
 /// status. Anything that would need a fourth belongs in the engine, not the UI.
@@ -220,6 +221,7 @@ class _TalkeeHomeState extends State<TalkeeHome> with WidgetsBindingObserver {
       },
     );
     _start();
+    _checkShared();
     // Looks for a newer build now and every few hours while the app is open. Quiet: an update that
     // is found and downloaded shows up as one line at the top of the screen, and nothing else.
     _invoke('checkUpdate');
@@ -248,6 +250,22 @@ class _TalkeeHomeState extends State<TalkeeHome> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && !_status.isStreaming) {
       _start();
     }
+    if (state == AppLifecycleState.resumed) _checkShared();
+  }
+
+  /// Files shared to Talkee from another app open the screen that sends them to a device.
+  bool _sendOpen = false;
+  Future<void> _checkShared() async {
+    // Files other devices left for this phone, picked up quietly; they notify on arrival.
+    unawaited(collectFiles());
+    if (_sendOpen) return;
+    final names = await sharedFiles();
+    if (names.isEmpty || !mounted) return;
+    _sendOpen = true;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => SendFilesScreen(names: names)),
+    );
+    _sendOpen = false;
   }
 
   void _onStatus(dynamic raw) {

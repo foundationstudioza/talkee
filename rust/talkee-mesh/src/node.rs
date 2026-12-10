@@ -420,6 +420,30 @@ pub fn call_peer(store: &Store, who: &str, op: &str, body: Value, resolve: Resol
     Err(err)
 }
 
+/// A connection to a paired device for a series of calls (a file transfer): direct if it answers,
+/// otherwise through the first other paired device that can reach it. Returns the peer too.
+pub fn connect_caller(
+    store: &Store,
+    who: &str,
+    resolve: Resolver,
+) -> Result<(Peer, Box<dyn crate::files::Caller + Send>)> {
+    let err = match connect_peer_with(store, who, resolve) {
+        Ok((peer, client)) => return Ok((peer, Box::new(client))),
+        Err(e) => e,
+    };
+    let peers = Peers::load(store)?;
+    let target = peers.get(who).cloned().ok_or_else(|| anyhow!("no paired device called {who}"))?;
+    for via in peers.peers.iter().filter(|p| p.id != target.id) {
+        let Ok((_, mut client)) = dial_peer(via, None, DIRECT_TIMEOUT) else { continue };
+        // Only a device that can reach the target itself is any use.
+        if client.call("mesh.relay", json!({"to": target.id, "op": "ping", "body": null})).is_ok() {
+            let to = target.id.clone();
+            return Ok((target, Box::new(crate::files::Relayed { client, to })));
+        }
+    }
+    Err(err.context(format!("{} cannot be reached, directly or through another device", target.name)))
+}
+
 /// A connection to one peer, for making requests.
 pub struct Client {
     ch: Channel,
@@ -778,13 +802,17 @@ mod tests {
     }
 
     fn listen(store: &Store, dev: &Device) -> (Arc<Node>, u16) {
+        listen_with(store, dev, Arc::new(Echo))
+    }
+
+    fn listen_with(store: &Store, dev: &Device, handler: Arc<dyn Handler>) -> (Arc<Node>, u16) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut dev = dev.clone();
         dev.addrs = vec![format!("127.0.0.1:{port}")];
         let node = Arc::new(Node::new(store.clone(), dev).unwrap());
         let n = node.clone();
-        std::thread::spawn(move || serve(n, listener, Arc::new(Echo)));
+        std::thread::spawn(move || serve(n, listener, handler));
         (node, port)
     }
 
@@ -833,5 +861,52 @@ mod tests {
         assert!(to_pc
             .call("mesh.relay", json!({"to": id, "op": "mesh.sync", "body": null}))
             .is_err());
+    }
+
+    struct Files(crate::files::Inbox);
+    impl Handler for Files {
+        fn handle(&self, peer: &Peer, op: &str, body: &Value) -> Result<Option<Value>> {
+            self.0.handle(peer, op, body)
+        }
+    }
+
+    #[test]
+    fn a_file_reaches_a_device_directly_and_through_a_relay() {
+        let (a_store, a_dev) = node("file-server", Kind::Server);
+        let (b_store, b_dev) = node("file-pc", Kind::Pc);
+        let (c_store, c_dev) = node("file-phone", Kind::Phone);
+        let inbox = a_store.root().join("inbox");
+        let (a, a_port) = listen_with(
+            &a_store,
+            &a_dev,
+            Arc::new(Files(crate::files::Inbox::new(&inbox, a_store.root()))),
+        );
+        let (b, b_port) = listen(&b_store, &b_dev);
+        join(&b_store, &b.device, &a.invite_link("127.0.0.1", a_port).unwrap()).unwrap();
+        join(&c_store, &c_dev, &b.invite_link("127.0.0.1", b_port).unwrap()).unwrap();
+
+        let src = c_store.root().join("photo.jpg");
+        let data: Vec<u8> = (0..crate::files::CHUNK * 3 + 17).map(|i| (i % 253) as u8).collect();
+        std::fs::write(&src, &data).unwrap();
+        let mut none = |_: &str, _: Duration| Vec::new();
+
+        let sent = crate::files::send_to_peer(&c_store, "file-phone", "file-server", &src, &mut none, &mut |_| true)
+            .unwrap();
+        assert_eq!(std::fs::read(&sent.path).unwrap(), data);
+
+        // The phone loses its direct route; the PC carries the file.
+        set_peer_addr(&c_store, "file-server", "127.0.0.1:1").unwrap();
+        let mut peers = Peers::load(&c_store).unwrap();
+        let id = peers.get("file-server").unwrap().id.clone();
+        peers.get_mut(&id).unwrap().alt_addrs.clear();
+        peers.save(&c_store).unwrap();
+        let sent = crate::files::send_to_peer(&c_store, "file-phone", "file-server", &src, &mut none, &mut |_| true)
+            .unwrap();
+        assert_eq!(sent.name, "photo (2).jpg");
+        assert_eq!(std::fs::read(&sent.path).unwrap(), data);
+
+        let log = crate::files::recent(a_store.root(), 5);
+        assert_eq!(log[0].from, "file-phone (through file-pc)");
+        assert_eq!(log[1].from, "file-phone");
     }
 }

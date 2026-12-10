@@ -39,6 +39,10 @@ enum MeshCommand {
     },
     /// Unpair a device on this side.
     Forget { who: String },
+    /// Send a file to a paired device, directly or through another one. Resumes if run again.
+    Send { file: std::path::PathBuf, who: String },
+    /// List files other devices sent this PC.
+    Inbox,
 }
 
 pub fn run(args: MeshArgs) -> Result<()> {
@@ -46,7 +50,7 @@ pub fn run(args: MeshArgs) -> Result<()> {
     let me = Device::load_or_create(
         &store,
         Kind::Pc,
-        &[Capability::Mic, Capability::Dictate, Capability::TypeAtCursor],
+        &[Capability::Mic, Capability::Dictate, Capability::TypeAtCursor, Capability::Files],
     )?;
     match args.command {
         MeshCommand::Join { link } => {
@@ -97,6 +101,42 @@ pub fn run(args: MeshArgs) -> Result<()> {
             for h in found {
                 let tag = if paired.get(&h.id).is_some() { "paired" } else { "not paired" };
                 println!("{:<24} {:<7} {}  {}  {}", h.name, h.kind, &h.id[..8], h.dial_addrs().join(","), tag);
+            }
+        }
+        MeshCommand::Send { file, who } => {
+            let mut resolve = |id: &str, t: std::time::Duration| {
+                talkee_discovery::mesh::resolve_mesh_peer(id, t)
+            };
+            let started = std::time::Instant::now();
+            let mut last = u64::MAX;
+            let sent = talkee_mesh::files::send_to_peer(&store, &me.name, &who, &file, &mut resolve, &mut |p| {
+                let pct = (p.done * 100).checked_div(p.size).unwrap_or(100);
+                if pct != last {
+                    last = pct;
+                    eprint!("\r{pct:>3}%  {} of {} KB", p.done >> 10, p.size >> 10);
+                }
+                true
+            })?;
+            eprintln!();
+            if sent.queued {
+                println!("{who} is a phone: the file waits here until Talkee on it collects it (when it is open).");
+                return Ok(());
+            }
+            let secs = started.elapsed().as_secs_f64();
+            let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+            println!(
+                "Sent. Saved on {who} as {} ({secs:.1} s, {:.1} MB/s).",
+                sent.path,
+                size as f64 / 1_048_576.0 / secs.max(0.001)
+            );
+        }
+        MeshCommand::Inbox => {
+            let list = talkee_mesh::files::recent(store.root(), 20);
+            if list.is_empty() {
+                println!("Nothing received yet.");
+            }
+            for r in list {
+                println!("{:<40} {:>12} B  from {}", r.name, r.size, r.from);
             }
         }
         MeshCommand::Forget { who } => {

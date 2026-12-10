@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
         // audio engine as soon as it has a UI, and the engine reads the pairing store when it starts
         // — so saving afterwards is a race whose losing side is a phone that ignores the link it was given.
         rememberLinkFrom(intent)
+        SharedFiles.take(intent)
         super.onCreate(savedInstanceState)
         ensurePermissions()
     }
@@ -37,6 +38,8 @@ class MainActivity : FlutterActivity() {
         // A single-top activity gets a *new* intent rather than a new instance, so this is the only
         // path a second scan takes while the app is already open.
         rememberLinkFrom(intent)
+        // Files shared to Talkee from another app; Dart asks for them when the screen resumes.
+        SharedFiles.take(intent)
     }
 
     /**
