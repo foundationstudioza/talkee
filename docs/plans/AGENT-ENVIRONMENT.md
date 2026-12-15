@@ -254,8 +254,7 @@ or needs an answer.
   write, resume, edit) and Codex. Live approvals (mode `ask`, Claude Code) and a PC
   notification when a turn ends were added the same day, tested for real. Phone notifications
   (questions with Allow / Deny, finished turns) followed. Formatted replies and phone attachments (the file is sent
-  to the agent's computer, its saved path goes into the message) followed. Still to do: attachments
-  on the PC window from other devices, markdown in the
+  to the agent's computer, its saved path goes into the message) followed. The PC window got an Attach... button too. Still to do: from other devices, markdown in the
   transcript, approvals for Codex (its app-server protocol).
 
 ## 5. The Linux server (checked 2026-11-12)

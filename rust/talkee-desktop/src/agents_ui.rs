@@ -73,6 +73,8 @@ pub struct AgentsPanel {
     prompt: String,
     mode: Mode,
     picking: Option<Arc<Mutex<Option<Option<std::path::PathBuf>>>>>,
+    /// The "Attach..." dialog, while it is open.
+    attaching: Option<Arc<Mutex<Option<Option<std::path::PathBuf>>>>>,
     /// The next message in the open session.
     draft: String,
     error: Option<String>,
@@ -99,6 +101,7 @@ impl AgentsPanel {
             prompt: String::new(),
             mode: Mode::Ask,
             picking: None,
+            attaching: None,
             draft: String::new(),
             error: None,
         };
@@ -181,6 +184,14 @@ impl AgentsPanel {
                 self.picking = None;
                 if let Some(folder) = chosen {
                     self.folder = folder.display().to_string();
+                }
+            }
+        }
+        if let Some(slot) = &self.attaching {
+            if let Some(chosen) = slot.lock().ok().and_then(|mut s| s.take()) {
+                self.attaching = None;
+                if let Some(file) = chosen {
+                    self.draft = attach_line(&self.draft, &file.display().to_string());
                 }
             }
         }
@@ -472,8 +483,24 @@ fn session_view(ui: &mut egui::Ui, p: &mut AgentsPanel) {
             egui::TextEdit::multiline(&mut p.draft)
                 .hint_text(if working { "Working..." } else { "Message (Ctrl+Enter to send)" })
                 .desired_rows(2)
-                .desired_width(ui.available_width() - 70.0),
+                .desired_width(ui.available_width() - 140.0),
         );
+        if ui
+            .add_enabled(!working && p.attaching.is_none(), egui::Button::new("Attach..."))
+            .on_hover_text("Name a file on this PC in the message, so the agent can open it")
+            .clicked()
+        {
+            let slot = Arc::new(Mutex::new(None));
+            p.attaching = Some(Arc::clone(&slot));
+            let ctx = ui.ctx().clone();
+            thread::spawn(move || {
+                let chosen = crate::folder_pick::pick_file("Attach a file for the agent");
+                if let Ok(mut s) = slot.lock() {
+                    *s = Some(chosen);
+                }
+                ctx.request_repaint();
+            });
+        }
         let ctrl_enter = edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.ctrl);
         if working {
             if ui.button("Stop").clicked() {
@@ -488,6 +515,16 @@ fn session_view(ui: &mut egui::Ui, p: &mut AgentsPanel) {
             p.send(text.trim().to_owned(), false);
         }
     });
+}
+
+/// The message with a line naming an attached file added at the end.
+fn attach_line(draft: &str, path: &str) -> String {
+    let before = draft.trim_end();
+    if before.is_empty() {
+        format!("Attached file: {path}")
+    } else {
+        format!("{before}\nAttached file: {path}")
+    }
 }
 
 /// Draws one event. Answers true when its "let it edit" button was pressed.
@@ -562,6 +599,12 @@ fn event_row(ui: &mut egui::Ui, e: &Event, all: &[Logged], can_allow: bool) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attached_file_is_named_on_its_own_line() {
+        assert_eq!(attach_line("", "C:\\a.txt"), "Attached file: C:\\a.txt");
+        assert_eq!(attach_line("Read this  \n", "C:\\a.txt"), "Read this\nAttached file: C:\\a.txt");
+    }
 
     #[test]
     fn a_folder_is_named_by_its_last_part() {

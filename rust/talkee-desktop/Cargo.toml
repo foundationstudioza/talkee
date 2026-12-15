@@ -71,4 +71,6 @@ windows-sys = { version = "0.61", features = [
     # The "Share a folder" picker (SHBrowseForFolderW) frees what it returns with CoTaskMemFree.
     "Win32_System_Com",
     "Win32_UI_Shell_Common",
+    # The agent message box's "Attach..." (GetOpenFileNameW).
+    "Win32_UI_Controls_Dialogs",
 ] }

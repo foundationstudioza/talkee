@@ -173,7 +173,7 @@ agent is refused an edit, *Let it edit and try again* allows it. In *Ask me firs
 stops before each edit or command and waits for Allow or Deny on the PC or the phone. When a turn
 ends, the PC shows a notification. The phone shows one too, with Allow and Deny on a question,
 while Talkee runs in the background. On the phone, the paperclip sends a file to the agent's computer and
-puts where it was saved into your message.
+puts where it was saved into your message; on the PC, *Attach...* names a file in the message.
 
 ## How it works
 
