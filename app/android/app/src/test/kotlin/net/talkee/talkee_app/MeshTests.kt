@@ -120,8 +120,15 @@ class MeshTests {
     private class FakeListener(private val key: ByteArray, private val handler: (JSONObject) -> JSONObject) {
         val server = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
         val port get() = server.localPort
-        val seen = mutableListOf<JSONObject>()
+        /** Requests in the order they came. Written on the listener's thread: read after [await]. */
+        val seen: MutableList<JSONObject> = java.util.Collections.synchronizedList(mutableListOf())
         @Volatile var failure: Throwable? = null
+
+        /** Waits for the listener to finish with the connection, so [seen] and [failure] are final.
+         * Without this a slow machine (CI) can read them before the last request is recorded. */
+        fun await() {
+            thread.join(5_000)
+        }
 
         private val thread = Thread {
             try {
@@ -199,6 +206,7 @@ class MeshTests {
         }
         val link = PairLink("127.0.0.1", listener.port, "compaq", Mesh.fingerprint(key), key)
         val peer = MeshClient.join(link, "cd".repeat(16), "Pixel Test").first
+        listener.await()
         assertNull(listener.failure)
 
         val sent = listener.seen.single().getJSONObject("body")
@@ -221,6 +229,7 @@ class MeshTests {
         Mesh.dial("127.0.0.1", listener.port, key).use { ch ->
             repeat(3) { assertEquals(1, ch.call("ping").getJSONObject("body").getInt("n")) }
         }
+        listener.await()
         assertEquals(3, listener.seen.size)
         assertEquals(3L, listener.seen.last().getLong("id"))
     }
