@@ -25,3 +25,11 @@ pub const MESH_PORT: u16 = 47810;
 
 /// Version of the mesh link. A peer speaking another version is refused with a clear message.
 pub const MESH_VERSION: u32 = 1;
+
+/// Locks `m`, carrying on if a thread that held it panicked. The mesh's shared state (the peer
+/// list, the transfers in progress) stays valid after any one request fails, and a listener that
+/// refused every later connection because one went wrong would look, from the other devices, as if
+/// this one had stopped.
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}

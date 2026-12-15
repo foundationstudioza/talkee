@@ -52,3 +52,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\Talkee.exe"; Description: "Open Talkee"; Flags: nowait postinstall skipifsilent
 ; Silent install, which is what an update is: open it again without asking.
 Filename: "{app}\Talkee.exe"; Flags: nowait skipifnotsilent
+; Keep-alive: every 5 minutes Windows starts Talkee if it has stopped, so the PC is always
+; listening for your other devices. If it is running, --keepalive leaves at once and shows nothing.
+; A task for this user only, so no administrator rights are needed.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Create /F /TN ""Talkee keep-alive"" /SC MINUTE /MO 5 /TR ""\""{app}\Talkee.exe\"" --keepalive"""; Flags: runhidden; Tasks: startup
+
+[UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""Talkee keep-alive"""; Flags: runhidden; RunOnceId: "TalkeeKeepAlive"

@@ -89,7 +89,7 @@ impl Node {
     /// Re-reads `mesh.dat`, so an invite made by another process (`talkeed pair`) is seen.
     fn reload(&self) {
         if let Ok(fresh) = Peers::load(&self.store) {
-            *self.peers.lock().unwrap() = fresh;
+            *crate::lock(&self.peers) = fresh;
         }
     }
 
@@ -98,7 +98,7 @@ impl Node {
     /// Every change goes through here. Reloading and saving separately let one connection's reload
     /// land between another's change and its save, and the save then wrote the list without it.
     pub fn update<R>(&self, f: impl FnOnce(&mut Peers) -> R) -> Result<R> {
-        let mut memory = self.peers.lock().unwrap();
+        let mut memory = crate::lock(&self.peers);
         let mut copy = None;
         let r = Peers::update(&self.store, |peers| {
             let r = f(peers);
@@ -127,8 +127,12 @@ pub fn serve(node: Arc<Node>, listener: TcpListener, handler: Arc<dyn Handler>) 
         let handler = handler.clone();
         std::thread::spawn(move || {
             let from = stream.peer_addr().ok();
-            if let Err(e) = connection(&node, stream, handler.as_ref()) {
-                eprintln!("mesh: connection from {from:?} ended: {e:#}");
+            // A bug in one request ends that connection, never the listener.
+            let run = std::panic::AssertUnwindSafe(|| connection(&node, stream, handler.as_ref()));
+            match std::panic::catch_unwind(run) {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => eprintln!("mesh: connection from {from:?} ended: {e:#}"),
+                Err(_) => eprintln!("mesh: connection from {from:?} hit a bug and was closed"),
             }
         });
     }
@@ -138,7 +142,7 @@ pub fn serve(node: Arc<Node>, listener: TcpListener, handler: Arc<dyn Handler>) 
 fn connection(node: &Node, stream: TcpStream, handler: &dyn Handler) -> Result<()> {
     node.reload();
     let (mut ch, matched) = wire::accept(stream, |fp| {
-        node.peers.lock().unwrap().find_key(fp).map(|m| match &m {
+        crate::lock(&node.peers).find_key(fp).map(|m| match &m {
             KeyMatch::Peer(k, _) | KeyMatch::Invite(k) => (k.clone(), m),
         })
     })?;
@@ -167,7 +171,7 @@ fn connection(node: &Node, stream: TcpStream, handler: &dyn Handler) -> Result<(
                 }),
             None => Err(anyhow!("finish pairing first")),
             Some(pid) => {
-                let peer = node.peers.lock().unwrap().get(pid).cloned();
+                let peer = crate::lock(&node.peers).get(pid).cloned();
                 match peer {
                     None => Err(anyhow!("this device was forgotten")),
                     Some(_) if req.op == "pair.complete" => Err(anyhow!(
@@ -255,7 +259,7 @@ fn builtin(node: &Node, peer: &Peer, req: &Request) -> Option<Result<Value>> {
         "device.info" => serde_json::to_value(&node.device).map_err(Into::into),
         "ping" => Ok(json!({})),
         "peers.list" => {
-            let peers = node.peers.lock().unwrap();
+            let peers = crate::lock(&node.peers);
             Ok(Value::Array(
                 peers
                     .peers
@@ -314,7 +318,7 @@ impl Node {
     /// not answer are tried again next time. Call it every minute or so.
     pub fn sync(&self) {
         self.reload();
-        let peers: Vec<Peer> = self.peers.lock().unwrap().peers.clone();
+        let peers: Vec<Peer> = crate::lock(&self.peers).peers.clone();
         for p in peers {
             let Ok((addr, mut client)) = dial_peer(&p, None, DIRECT_TIMEOUT) else { continue };
             let waiting = self.update(|peers| peers.take_pending(&p.id)).unwrap_or_default();
@@ -868,6 +872,33 @@ mod tests {
         fn handle(&self, peer: &Peer, op: &str, body: &Value) -> Result<Option<Value>> {
             self.0.handle(peer, op, body)
         }
+    }
+
+    struct Boom;
+    impl Handler for Boom {
+        fn handle(&self, _: &Peer, op: &str, _: &Value) -> Result<Option<Value>> {
+            if op == "test.boom" {
+                panic!("a bug in one request");
+            }
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn a_request_that_crashes_does_not_stop_the_device_answering() {
+        let (a_store, a_dev) = node("boom-server", Kind::Server);
+        let (b_store, b_dev) = node("boom-pc", Kind::Pc);
+        let (a, a_port) = listen_with(&a_store, &a_dev, Arc::new(Boom));
+        join(&b_store, &b_dev, &a.invite_link("127.0.0.1", a_port).unwrap()).unwrap();
+        let mut none = |_: &str, _: Duration| Vec::new();
+        assert!(call_peer(&b_store, "boom-server", "test.boom", Value::Null, &mut none).is_err());
+        for _ in 0..3 {
+            call_peer(&b_store, "boom-server", "ping", Value::Null, &mut none).unwrap();
+        }
+        // The shared peer list still opens after a thread panicked while holding it.
+        let held = std::sync::Mutex::new(1);
+        let _ = std::thread::scope(|s| s.spawn(|| { let _g = held.lock().unwrap(); panic!("x") }).join());
+        assert_eq!(*crate::lock(&held), 1);
     }
 
     #[test]

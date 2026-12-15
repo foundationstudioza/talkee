@@ -33,6 +33,9 @@ pub struct Args {
     pub no_pairing: bool,
     /// Show a console with the live log instead of writing it to a file.
     pub console: bool,
+    /// Started by the keep-alive check: if Talkee is already running, leave quietly instead of
+    /// opening its window.
+    pub keepalive: bool,
     /// Do not look for updates.
     pub no_update_check: bool,
     /// Leave the speakers' sound in the microphone. Inverted for the same reason as `no_pairing`.
@@ -72,6 +75,8 @@ OPTIONS:
     --no-noise-suppression keep background sound; use when loud music is playing, where suppression can cut quiet speech
     --no-update-check      do not look for new versions
     --console              show the live log in a console instead of talkee.log
+    --keepalive            start only if Talkee is not already running (used by the
+                           sign-in task that brings it back if it stopped)
     --no-echo-cancel       do not remove the PC's own speaker sound from the microphone
     --no-pairing           accept unencrypted audio from anyone who can reach this
     --exit-after <SECS>    stop cleanly after this long (for scripted runs)
@@ -90,6 +95,7 @@ impl Args {
             tray: true,
             no_pairing: false,
             console: false,
+            keepalive: false,
             no_update_check: false,
             no_echo_cancel: false,
             no_noise_suppression: false,
@@ -153,6 +159,7 @@ impl Args {
                 "--no-pairing" => args.no_pairing = true,
                 "--no-echo-cancel" => args.no_echo_cancel = true,
                 "--console" => args.console = true,
+                "--keepalive" => args.keepalive = true,
                 "--no-update-check" => args.no_update_check = true,
                 "--no-noise-suppression" => args.no_noise_suppression = true,
                 "--exit-after" => {

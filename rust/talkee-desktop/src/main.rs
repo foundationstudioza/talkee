@@ -640,6 +640,23 @@ fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
+/// Writes every panic to the log as one line: which thread, where, and what. The default message
+/// can be lost among other threads' output, which left a crash in the mesh listener unexplained.
+fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        let place = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let what = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        eprintln!("PANIC in thread '{name}' at {place}: {what}");
+    }));
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
 
@@ -707,6 +724,9 @@ fn main() -> ExitCode {
             // adding a second, dead icon to the tray.
             #[cfg(windows)]
             if !single::acquire(r"Local\TalkeeApp") {
+                if args.keepalive {
+                    return ExitCode::SUCCESS;
+                }
                 if let (Some((port, token)), Ok(exe)) = (single::running_window(), std::env::current_exe()) {
                     let _ = std::process::Command::new(exe)
                         .arg("--window")
@@ -717,6 +737,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             let log = logging::init(args.console);
+            log_panics();
             println!("talkee-app: logging to {log}");
             match run(*args) {
                 Ok(()) => ExitCode::SUCCESS,

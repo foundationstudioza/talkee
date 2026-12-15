@@ -173,7 +173,7 @@ impl Inbox {
         }
         // Exists from the start, so an empty file has something to rename into place.
         OpenOptions::new().create(true).append(true).open(&part)?;
-        self.active.lock().unwrap().insert(
+        crate::lock(&self.active).insert(
             (peer.id.clone(), xfer),
             Incoming { name, from, size, sha256, part, held },
         );
@@ -189,7 +189,7 @@ impl Inbox {
         if data.len() > CHUNK {
             bail!("chunk too large");
         }
-        let mut active = self.active.lock().unwrap();
+        let mut active = crate::lock(&self.active);
         let inc = active
             .get_mut(&(peer.id.clone(), xfer))
             .ok_or_else(|| anyhow!("no such transfer; offer it first"))?;
@@ -248,7 +248,7 @@ impl Inbox {
 
     fn cancel(&self, peer: &Peer, body: &Value) -> Result<Value> {
         let xfer = xfer_id(body)?;
-        if let Some(inc) = self.active.lock().unwrap().remove(&(peer.id.clone(), xfer.clone())) {
+        if let Some(inc) = crate::lock(&self.active).remove(&(peer.id.clone(), xfer.clone())) {
             fs::remove_file(&inc.part).ok();
         } else {
             fs::remove_file(self.dir.join(format!(".{}-{xfer}.talkee-part", short(&peer.id)))).ok();
