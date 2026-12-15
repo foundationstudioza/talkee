@@ -506,7 +506,7 @@ fn event_row(ui: &mut egui::Ui, e: &Event, all: &[Logged], can_allow: bool) -> b
             ui.add_space(4.0);
         }
         Event::Text { text } => {
-            ui.add(egui::Label::new(egui::RichText::new(text).size(13.5)).wrap().selectable(true));
+            crate::markdown::show(ui, text, crate::window::TEXT);
             ui.add_space(4.0);
         }
         Event::Tool { id, name, detail } => {

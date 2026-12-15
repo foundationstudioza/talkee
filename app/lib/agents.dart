@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'markdown.dart';
+
 const MethodChannel _ch = MethodChannel('net.talkee/capture');
 
 /// Asks the device [device] an `agents.*` operation and answers the decoded body.
@@ -527,7 +529,7 @@ class _SessionScreenState extends State<SessionScreen> {
       case 'text':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: SelectableText(e['text'] as String? ?? '', style: const TextStyle(height: 1.45)),
+          child: MarkdownText(e['text'] as String? ?? ''),
         );
       case 'tool':
         final id = e['id'] as String? ?? '';

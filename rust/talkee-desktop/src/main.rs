@@ -37,6 +37,7 @@ mod folder_pick;
 mod hotkey;
 mod icon;
 mod logging;
+mod markdown;
 mod message_pump;
 mod mesh;
 mod mic;
