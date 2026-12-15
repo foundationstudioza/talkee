@@ -9,6 +9,9 @@ import android.os.PowerManager
 import android.provider.Settings
 import org.json.JSONObject
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.PluginRegistry
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -28,7 +31,8 @@ import io.flutter.plugin.common.MethodChannel
  * microphone running with nothing observing it, and 4 Hz is far more than a
  * level meter needs.
  */
-class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler,
+    ActivityAware, PluginRegistry.ActivityResultListener {
 
     private lateinit var context: Context
     private lateinit var methods: MethodChannel
@@ -62,6 +66,54 @@ class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
         methods.setMethodCallHandler(this)
         statusChannel = EventChannel(binding.binaryMessenger, STATUS)
         statusChannel.setStreamHandler(this)
+    }
+
+    // The screen, for the file picker behind `attachFile`.
+    private var activity: ActivityPluginBinding? = null
+
+    /** The `attachFile` call waiting on the picker: the device to send to and the answer to give. */
+    private var attaching: Pair<String, MethodChannel.Result>? = null
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        activity = binding
+        binding.addActivityResultListener(this)
+    }
+
+    override fun onDetachedFromActivity() {
+        activity?.removeActivityResultListener(this)
+        activity = null
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
+
+    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?): Boolean {
+        if (requestCode != PICK_FILE) return false
+        val (peerId, result) = attaching ?: return true
+        attaching = null
+        val uri = data?.data
+        if (resultCode != android.app.Activity.RESULT_OK || uri == null) {
+            result.success(null)
+            return true
+        }
+        val all = MeshStore.peers(context)
+        val peer = all.firstOrNull { it.id == peerId }
+        if (peer == null) {
+            result.error("unknown-device", "that device is not on this phone any more", null)
+            return true
+        }
+        background("talkee-attach") {
+            try {
+                val file = MeshFiles.describe(context, uri)
+                val where = MeshFiles.sendTo(context, peer, all, file, MeshStore.deviceName()) { _, _ -> true }
+                handler.post { result.success(where) }
+            } catch (e: Exception) {
+                val why = (e as? Mesh.MeshException)?.message ?: "could not send that file"
+                handler.post { result.error("send-failed", why, null) }
+            }
+        }
+        return true
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -251,6 +303,19 @@ class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
             }
             // Shared clipboard: put {text} on the device {id}'s clipboard. Answers null when done, or
             // the reason it failed, in words.
+            // Lets the person pick a file and sends it to that device; answers where it was saved there
+            // (null if they backed out of the picker).
+            "attachFile" -> {
+                val screen = activity?.activity
+                if (screen == null || attaching != null) {
+                    result.error("busy", "cannot open the file picker right now", null)
+                } else {
+                    attaching = call.argument<String>("id").orEmpty() to result
+                    val pick = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+                    screen.startActivityForResult(pick, PICK_FILE)
+                }
+            }
             "sendClip" -> {
                 val all = MeshStore.peers(context)
                 val peer = all.firstOrNull { it.id == call.argument<String>("id") }
@@ -335,6 +400,7 @@ class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     }
 
     private companion object {
+        private const val PICK_FILE = 4712
         const val METHODS = "net.talkee/capture"
         const val STATUS = "net.talkee/status"
         const val STATUS_INTERVAL_MS = 250L

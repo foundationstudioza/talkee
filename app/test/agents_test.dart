@@ -29,6 +29,10 @@ void main() {
     mode = 'read_only';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_methods, (call) async {
       final args = call.arguments as Map;
+      if (call.method == 'attachFile') {
+        calls.add({'op': 'attachFile', 'id': args['id']});
+        return r'C:\Users\me\Talkee\Received\notes.txt';
+      }
       final op = args['op'] as String;
       final body = args['body'] == null ? const {} : jsonDecode(args['body'] as String) as Map;
       calls.add({'op': op, ...body});
@@ -125,6 +129,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     final approve = calls.singleWhere((c) => c['op'] == 'agents.approve');
     expect(approve, {'op': 'agents.approve', 'id': 'ab12', 'rid': 'r1', 'allow': true});
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a file picked on the phone is sent and named in the message', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: SessionScreen(device: 'pc', id: 'ab12')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(find.byKey(const Key('message')), 'Read this');
+    await tester.tap(find.byKey(const Key('attach')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(calls.where((c) => c['op'] == 'attachFile').single['id'], 'pc');
+    final box = tester.widget<TextField>(find.byKey(const Key('message')));
+    expect(box.controller!.text, 'Read this\nAttached file: C:\\Users\\me\\Talkee\\Received\\notes.txt');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

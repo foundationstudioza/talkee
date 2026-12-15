@@ -110,7 +110,8 @@ object MeshFiles {
         }
         progress(file.size, file.size)
         val done = caller.call("files.done", JSONObject().put("xfer", file.xfer))
-        return done.optString("name", file.name)
+        // Where the other device saved it (its full path), or the name it kept if it does not say.
+        return done.optString("path").ifEmpty { done.optString("name", file.name) }
     }
 
     /**

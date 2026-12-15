@@ -497,6 +497,27 @@ class _SessionScreenState extends State<SessionScreen> {
     ),
   );
 
+  bool _attaching = false;
+
+  /// Picks a file on the phone, sends it to the agent's device, and puts where it landed into the
+  /// message so the agent can open it.
+  Future<void> _attach() async {
+    setState(() => _attaching = true);
+    try {
+      final where = await _ch.invokeMethod<String>('attachFile', {'id': widget.device});
+      if (where != null && where.isNotEmpty && mounted) {
+        final before = _text.text.trimRight();
+        _text.text = '${before.isEmpty ? '' : '$before\n'}Attached file: $where';
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Not sent: ${e.message ?? e.code}.')));
+      }
+    } finally {
+      if (mounted) setState(() => _attaching = false);
+    }
+  }
+
   Future<void> _stop() async {
     try {
       await agentCall(widget.device, 'agents.stop', {'id': widget.id});
@@ -664,6 +685,14 @@ class _SessionScreenState extends State<SessionScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  IconButton(
+                    key: const Key('attach'),
+                    tooltip: 'Send a file to it',
+                    onPressed: working || _attaching ? null : _attach,
+                    icon: _attaching
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.attach_file_rounded),
+                  ),
                   Expanded(
                     child: TextField(
                       key: const Key('message'),
