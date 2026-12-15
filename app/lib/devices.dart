@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'agents.dart';
 import 'browse.dart';
 import 'send.dart';
 
@@ -37,7 +38,9 @@ class MeshDevice {
         id: id,
         name: (map['name'] as String?) ?? id,
         kind: (map['kind'] as String?) ?? 'pc',
-        caps: [for (final c in (map['caps'] as List? ?? const [])) c.toString()],
+        caps: [
+          for (final c in (map['caps'] as List? ?? const [])) c.toString(),
+        ],
         addr: (map['addr'] as String?) ?? '',
       );
     } catch (_) {
@@ -70,7 +73,10 @@ String describeAnswer(Object? value, [int depth = 0]) {
   if (value is List) {
     if (value.isEmpty) return '$pad(none)';
     return value
-        .map((v) => v is Map || v is List ? describeAnswer(v, depth + 1) : '$pad- $v')
+        .map(
+          (v) =>
+              v is Map || v is List ? describeAnswer(v, depth + 1) : '$pad- $v',
+        )
         .join('\n');
   }
   return '$pad$value';
@@ -109,7 +115,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Future<void> _load() async {
     List<MeshDevice> found = const [];
     try {
-      final raw = await _mesh.invokeMethod<List<Object?>>('meshPeers') ?? const [];
+      final raw =
+          await _mesh.invokeMethod<List<Object?>>('meshPeers') ?? const [];
       found = [for (final r in raw) ?MeshDevice.parse(r)];
     } on PlatformException {
       // Shown as an empty list.
@@ -126,7 +133,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     if (text.isEmpty) {
-      messenger.showSnackBar(const SnackBar(content: Text('Nothing copied yet. Copy some text first.')));
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Nothing copied yet. Copy some text first.'),
+        ),
+      );
       return;
     }
     setState(() => _busy = d.id);
@@ -134,7 +145,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
     if (!mounted) return;
     setState(() => _busy = null);
     messenger.showSnackBar(
-      SnackBar(content: Text(why == null ? "Copied to ${d.name}'s clipboard." : 'Not sent: $why.')),
+      SnackBar(
+        content: Text(
+          why == null ? "Copied to ${d.name}'s clipboard." : 'Not sent: $why.',
+        ),
+      ),
     );
   }
 
@@ -147,8 +162,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
           'This phone deletes its key for that device. To add it again, make a new link on it.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Forget')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Forget'),
+          ),
         ],
       ),
     );
@@ -163,7 +184,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   Future<String> _ask(MeshDevice d, String op) async {
     try {
-      final text = await _mesh.invokeMethod<String>('meshCall', {'id': d.id, 'op': op});
+      final text = await _mesh.invokeMethod<String>('meshCall', {
+        'id': d.id,
+        'op': op,
+      });
       return describeAnswer(jsonDecode(text ?? 'null'));
     } on PlatformException catch (e) {
       return 'Could not ask: ${e.message ?? 'no answer'}';
@@ -183,10 +207,16 @@ class _DevicesScreenState extends State<DevicesScreen> {
       builder: (context) => AlertDialog(
         title: Text(d.name),
         content: SingleChildScrollView(
-          child: Text('$info\n\n$status', style: const TextStyle(fontSize: 13, height: 1.4)),
+          child: Text(
+            '$info\n\n$status',
+            style: const TextStyle(fontSize: 13, height: 1.4),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
         ],
       ),
     );
@@ -230,9 +260,65 @@ class _DevicesScreenState extends State<DevicesScreen> {
                       key: Key('device-${d.id}'),
                       leading: Icon(d.icon, color: Colors.white54),
                       title: Text(d.name),
-                      subtitle: Text(
-                        [d.kind, if (d.addr.isNotEmpty) d.addr].join(' · '),
-                        style: const TextStyle(color: Colors.white38, fontSize: 12),
+                      isThreeLine: true,
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            [d.kind, if (d.addr.isNotEmpty) d.addr].join(' · '),
+                            style: const TextStyle(
+                              color: Colors.white38,
+                              fontSize: 12,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              if (d.kind != 'phone')
+                                IconButton(
+                                  key: Key('agents-${d.id}'),
+                                  tooltip: 'Agents',
+                                  icon: const Icon(
+                                    Icons.smart_toy_outlined,
+                                    size: 20,
+                                  ),
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => AgentsScreen(
+                                        device: d.id,
+                                        name: d.name,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (d.kind != 'phone')
+                                IconButton(
+                                  key: Key('browse-${d.id}'),
+                                  tooltip: 'Shared files',
+                                  icon: const Icon(
+                                    Icons.folder_open_rounded,
+                                    size: 20,
+                                  ),
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          BrowseScreen(id: d.id, name: d.name),
+                                    ),
+                                  ),
+                                ),
+                              IconButton(
+                                key: Key('clip-${d.id}'),
+                                tooltip: 'Send clipboard',
+                                icon: const Icon(
+                                  Icons.content_paste_go_rounded,
+                                  size: 20,
+                                ),
+                                onPressed: _busy == null
+                                    ? () => _sendClip(d)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                       trailing: _busy == d.id
                           ? const SizedBox(
@@ -243,23 +329,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
                           : Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (d.kind != 'phone')
-                                  IconButton(
-                                    key: Key('browse-${d.id}'),
-                                    tooltip: 'Shared files',
-                                    icon: const Icon(Icons.folder_open_rounded, size: 20),
-                                    onPressed: () => Navigator.of(context).push(
-                                      MaterialPageRoute<void>(builder: (_) => BrowseScreen(id: d.id, name: d.name)),
-                                    ),
-                                  ),
-                                IconButton(
-                                  key: Key('clip-${d.id}'),
-                                  tooltip: 'Send clipboard',
-                                  icon: const Icon(Icons.content_paste_go_rounded, size: 20),
-                                  onPressed: _busy == null ? () => _sendClip(d) : null,
-                                ),
                                 TextButton(
-                                  onPressed: _busy == null ? () => _status(d) : null,
+                                  onPressed: _busy == null
+                                      ? () => _status(d)
+                                      : null,
                                   child: const Text('Status'),
                                 ),
                                 TextButton(

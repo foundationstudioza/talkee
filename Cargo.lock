@@ -2815,6 +2815,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "talkee-agents"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
+ "serde_json",
+ "talkee-mesh",
+]
+
+[[package]]
 name = "talkee-cli"
 version = "0.1.0"
 dependencies = [
@@ -2824,6 +2836,7 @@ dependencies = [
  "qrcode",
  "rqrr",
  "serde_json",
+ "talkee-agents",
  "talkee-core",
  "talkee-dictate",
  "talkee-discovery",
@@ -2864,6 +2877,7 @@ dependencies = [
  "clap",
  "qrcode",
  "serde_json",
+ "talkee-agents",
  "talkee-discovery",
  "talkee-mesh",
  "talkee-store",
@@ -2880,6 +2894,7 @@ dependencies = [
  "qrcode",
  "serde_json",
  "sha2",
+ "talkee-agents",
  "talkee-core",
  "talkee-crypto",
  "talkee-dictate",

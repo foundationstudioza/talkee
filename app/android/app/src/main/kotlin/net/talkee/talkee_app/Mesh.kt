@@ -414,15 +414,15 @@ object MeshClient {
      * answers, otherwise through another device that can reach it (`mesh.relay`). That is how a phone
      * on Wi-Fi reaches a server only the PC can see.
      */
-    fun call(peer: MeshPeer, op: String, all: List<MeshPeer> = emptyList()): String {
+    fun call(peer: MeshPeer, op: String, all: List<MeshPeer> = emptyList(), body: JSONObject? = null): String {
         val direct = try {
             dial(peer)
         } catch (e: Exception) {
             for (via in all.filter { it.id != peer.id }) {
                 try {
                     dial(via).use { ch ->
-                        val body = JSONObject().put("to", peer.id).put("op", op).put("body", JSONObject.NULL)
-                        return ch.call("mesh.relay", body).opt("body")?.toString() ?: "null"
+                        val relay = JSONObject().put("to", peer.id).put("op", op).put("body", body ?: JSONObject.NULL)
+                        return ch.call("mesh.relay", relay).opt("body")?.toString() ?: "null"
                     }
                 } catch (_: Exception) {
                     // That one cannot reach it either.
@@ -430,7 +430,7 @@ object MeshClient {
             }
             throw e
         }
-        direct.use { ch -> return ch.call(op).opt("body")?.toString() ?: "null" }
+        direct.use { ch -> return ch.call(op, body).opt("body")?.toString() ?: "null" }
     }
 
     /**

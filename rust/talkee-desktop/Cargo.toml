@@ -22,6 +22,7 @@ talkee-store = { workspace = true }
 talkee-dictate = { workspace = true }
 # The device mesh: paired servers, and the listener that lets them call this PC.
 talkee-mesh = { workspace = true }
+talkee-agents = { workspace = true }
 # Recording from this computer's microphone for dictation.
 cpal = { workspace = true }
 # Drawing the pairing code in the window. Same crate the CLI uses for its terminal

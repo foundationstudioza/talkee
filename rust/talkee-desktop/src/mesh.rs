@@ -12,7 +12,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -24,7 +25,8 @@ use talkee_mesh::{Capability, Device, Kind, Peer, Peers, MESH_PORT};
 use talkee_store::Store;
 
 /// What this PC can do for other devices.
-const CAPS: &[Capability] = &[Capability::Mic, Capability::Dictate, Capability::TypeAtCursor, Capability::Files];
+const CAPS: &[Capability] =
+    &[Capability::Mic, Capability::Dictate, Capability::TypeAtCursor, Capability::Files, Capability::Agents];
 
 /// This PC's identity, made on first use.
 pub fn this_device(store: &Store) -> Result<Device> {
@@ -40,6 +42,22 @@ pub struct PcHandler {
     inbox: Inbox,
     clip: Clipboard,
     shared: Shared,
+    /// Coding agents on this PC, for any paired device (`agents.*`).
+    agents: Arc<talkee_agents::Host>,
+}
+
+/// The one agent host for a config folder in this process, shared by the mesh (other devices) and
+/// the window (`/agents` on the local server): two hosts on one folder would each think the other's
+/// running turns were left over from a closed Talkee.
+pub fn agents_host_in(dir: &std::path::Path) -> Arc<talkee_agents::Host> {
+    static HOSTS: std::sync::OnceLock<Mutex<HashMap<PathBuf, Arc<talkee_agents::Host>>>> = std::sync::OnceLock::new();
+    let mut hosts = HOSTS.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(hosts.entry(dir.to_path_buf()).or_insert_with(|| talkee_agents::Host::new(dir)))
+}
+
+/// This PC's agent host, in its usual config folder.
+pub fn agents_host() -> Result<Arc<talkee_agents::Host>> {
+    Ok(agents_host_in(Store::open()?.root()))
 }
 
 /// Where files from other devices land: `Downloads\Talkee`.
@@ -70,7 +88,8 @@ impl PcHandler {
                 crate::notify::clipboard_received(&c.from, &c.text);
             }
         });
-        Self { dir, inbox, clip, shared }
+        let agents = agents_host_in(&dir);
+        Self { dir, inbox, clip, shared, agents }
     }
 
     /// `dictation.status`: is dictation on, is cleanup on, and the minutes used today.
@@ -95,6 +114,9 @@ impl Handler for PcHandler {
         }
         if op.starts_with("share.") {
             return self.shared.handle(peer, op, body);
+        }
+        if op.starts_with("agents.") {
+            return self.agents.handle(peer, op, body);
         }
         Ok(match op {
             "dictation.status" => Some(self.dictation_status()),

@@ -163,6 +163,14 @@ Download/Talkee with a notification; the devices screen has a *Received files* l
   <device> [path]`) and take a file (`talkee mesh get <device> <path>`). Each device's Talkee
   inbox is always shared as `Talkee`.
 
+## Agents (beta)
+
+Run Claude Code or Codex on your PC and follow or steer them from any device. PC: the Agents card
+in the Talkee window. Phone: the robot icon next to a PC or server. Command line: `talkee agents
+start "what to do"` in a folder (`--edit` to let it change files, `--on <device>` to run it
+elsewhere), `talkee agents sessions`, `send`, `show`, `stop`. A session starts read-only; when the
+agent is refused an edit, *Let it edit and try again* allows it.
+
 ## How it works
 
 ```

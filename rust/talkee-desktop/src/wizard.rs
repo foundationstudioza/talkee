@@ -277,6 +277,7 @@ fn answer(mut stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
     let (status, content_type, body) = match (method, path) {
+        ("POST", "/agents") => agents_request(shared, query, &mut reader),
         ("GET", "/status") => ("200 OK", "application/json", status_json(shared)),
         ("POST", "/set") => change_setting(shared, query),
         ("GET", "/link") => read_link(shared, query),
@@ -343,6 +344,52 @@ fn start_update(shared: &Arc<Shared>, query: &str) -> (&'static str, &'static st
         Some(Ok(())) => ("200 OK", "application/json", "{}".to_string()),
         Some(Err(e)) => ("409 Conflict", "text/plain; charset=utf-8", format!("{e:#}")),
         None => ("404 Not Found", "text/plain; charset=utf-8", "no updater".to_string()),
+    }
+}
+
+/// Largest request body `/agents` reads (a prompt is at most 256 KiB).
+const MAX_AGENTS_BODY: usize = 512 * 1024;
+
+/// Handles `POST /agents?t=<token>` with a JSON body `{op, body}`: the window's way to the agent host,
+/// which answers the same `agents.*` operations other devices send over the mesh. The token is checked
+/// before any header or body is read.
+fn agents_request(shared: &Arc<Shared>, query: &str, reader: &mut impl BufRead) -> (&'static str, &'static str, String) {
+    let text = "text/plain; charset=utf-8";
+    let token = query.split('&').find_map(|pair| pair.strip_prefix("t=")).unwrap_or("");
+    if token != shared.token {
+        return ("403 Forbidden", text, "bad token".to_string());
+    }
+    let mut length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    if length == 0 || length > MAX_AGENTS_BODY {
+        return ("400 Bad Request", text, "the request is empty or too large".to_string());
+    }
+    let mut raw = vec![0u8; length];
+    if std::io::Read::read_exact(reader, &mut raw).is_err() {
+        return ("400 Bad Request", text, "the request was cut off".to_string());
+    }
+    let Ok(request) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        return ("400 Bad Request", text, "the request is not JSON".to_string());
+    };
+    let op = request["op"].as_str().unwrap_or("");
+    if !op.starts_with("agents.") {
+        return ("400 Bad Request", text, "not an agents operation".to_string());
+    }
+    let answer = crate::mesh::agents_host().and_then(|host| host.call("this PC", op, &request["body"]));
+    match answer {
+        Ok(Some(v)) => ("200 OK", "application/json", v.to_string()),
+        Ok(None) => ("400 Bad Request", text, "unknown operation".to_string()),
+        Err(e) => ("400 Bad Request", text, e.to_string()),
     }
 }
 

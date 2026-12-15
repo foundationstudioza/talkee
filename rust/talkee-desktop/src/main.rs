@@ -28,6 +28,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 
+mod agents_ui;
 mod args;
 mod dictation;
 mod engine;

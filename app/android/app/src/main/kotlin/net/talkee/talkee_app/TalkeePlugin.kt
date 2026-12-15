@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import org.json.JSONObject
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -196,7 +197,9 @@ class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 } else {
                     background("talkee-mesh-call") {
                         try {
-                            val text = MeshClient.call(peer, op, all)
+                            // Optional request body, as JSON text.
+                            val body = call.argument<String>("body")?.let { JSONObject(it) }
+                            val text = MeshClient.call(peer, op, all, body)
                             handler.post { result.success(text) }
                         } catch (e: Exception) {
                             handler.post { result.error("mesh-failed", meshProblem(e), null) }

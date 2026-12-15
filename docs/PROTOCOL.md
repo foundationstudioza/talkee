@@ -531,6 +531,26 @@ share's folder and checked to still be inside it after links are followed; `..`,
 and drive letters are refused. Hidden files and half-received `.talkee-part` files are not
 listed. The taker writes a part file and carries on from its length when run again.
 
+**Agents.** Coding agents on a device with the `agents` capability (`talkee-agents`; the PC app
+and `talkeed` both serve it). Each turn runs the agent's headless mode in the session's folder
+(`claude -p --output-format stream-json`, `codex exec --json`), with the prompt on stdin; the next
+turn resumes the agent's own conversation. What it prints becomes one set of events, kept in
+`<config>/agents/<id>/events.jsonl`:
+
+```
+agents.list                                -> [{id, name, version}]
+agents.sessions                            -> [{id, agent, cwd, title, mode, status, last, ...}]
+agents.start  {agent, cwd, prompt, mode?}  -> {id}            mode: read_only (default) | edit
+agents.send   {id, prompt, mode?}          -> {}              refused while a turn runs
+agents.events {id, after}                  -> {events, more, session}
+agents.stop   {id}                         -> {}
+```
+
+Events: `user {text, from}`, `text {text}`, `tool {id, name, detail}`, `tool_done {id, ok,
+output}`, `denied {what}`, `note {text}`, `done {cost_usd?}`, `failed {message}`, each with
+`seq` (from 1) and `at`. A headless turn has no one to ask, so anything beyond the mode is refused
+and reported as `denied`; sending the next message with `mode: edit` allows edits from then on.
+
 **Finding a peer again.** Every mesh node advertises `_talkee-mesh._tcp.local.` (separate from the
 microphone's `_talkee._tcp`) with the SRV port = the mesh port and TXT records `id` (32 hex device
 id), `n` (name, at most 100 bytes), `k` (`pc`/`phone`/`server`), `v` (mesh version). No key and no

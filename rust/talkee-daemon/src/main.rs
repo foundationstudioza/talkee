@@ -94,7 +94,12 @@ enum Command {
 
 fn main() -> Result<()> {
     let store = Store::open()?;
-    let device = Device::load_or_create(&store, Kind::Server, &[Capability::Files])?;
+    // It offers agents only when one is installed here (`claude`, `codex`).
+    let mut caps = vec![Capability::Files];
+    if !talkee_agents::detect().is_empty() {
+        caps.push(Capability::Agents);
+    }
+    let device = Device::load_or_create(&store, Kind::Server, &caps)?;
     match Cli::parse().command {
         Command::Run { port } => run(store, device, port),
         Command::Pair { host, port, no_qr } => pair(store, device, host, port, no_qr),
@@ -168,7 +173,8 @@ fn run(store: Store, device: Device, port: u16) -> Result<()> {
         }
     });
     let shared = talkee_mesh::share::Shared::new(node.store.root(), &inbox_dir()?);
-    node::serve(node, listener, Arc::new(Server { inbox, clip, shared }))
+    let agents = talkee_agents::Host::new(node.store.root());
+    node::serve(node, listener, Arc::new(Server { inbox, clip, shared, agents }))
 }
 
 /// Where files from other devices land: `~/Talkee/inbox`.
@@ -182,6 +188,7 @@ struct Server {
     inbox: Inbox,
     clip: Clipboard,
     shared: talkee_mesh::share::Shared,
+    agents: std::sync::Arc<talkee_agents::Host>,
 }
 
 /// The last text another device put on this server's clipboard, in the config folder.
@@ -197,6 +204,9 @@ impl Handler for Server {
         }
         if op.starts_with("share.") {
             return self.shared.handle(peer, op, body);
+        }
+        if op.starts_with("agents.") {
+            return self.agents.handle(peer, op, body);
         }
         Ok(match op {
             "system.status" => Some(status()),

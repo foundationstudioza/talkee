@@ -11,6 +11,7 @@
 //! * `dictate`  — record speech and print the transcript and the cleaned text
 //! * `keys`     — show the saved dictation keys, or import them from a `.env` file
 
+mod agents;
 mod cable;
 mod dictate;
 mod discover;
@@ -49,6 +50,8 @@ enum Command {
     Keys(keys::KeysArgs),
     /// Pair with other devices (a server running talkeed) and send them requests.
     Mesh(mesh::MeshArgs),
+    /// Coding agents (Claude Code, Codex): start a session, follow it, send it more.
+    Agents(agents::AgentsArgs),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -61,5 +64,6 @@ fn main() -> anyhow::Result<()> {
         Command::Dictate(args) => dictate::run(args),
         Command::Keys(args) => keys::run(args),
         Command::Mesh(args) => mesh::run(args),
+        Command::Agents(args) => agents::run(args),
     }
 }

@@ -246,6 +246,14 @@ or needs an answer.
   the phone joining the mesh (scan `talkeed pair`'s QR); mDNS for mesh peers so a changed address
   is found again; the PC also listening, so servers can call it.
 * **Then:** Phase 3, the agent host, starting on the Compaq.
+* **Phase 3, first part (2026-12-15):** `talkee-agents`: finds `claude` and `codex`, runs each turn
+  headless with the prompt on stdin, one event format for both, sessions kept as JSON lines,
+  `agents.*` over the mesh, read-only or edit mode. Served by the PC app and `talkeed`; the PC
+  window has an Agents card, the phone has sessions, a new-session form and a session screen;
+  `talkee agents` on the command line. Tested for real on the PC with Claude Code (read, refused
+  write, resume, edit) and Codex. Still to do: live approvals (a permission tool through the
+  Talkee MCP in phase 4), dictation into the message box, attachments from other devices,
+  markdown in the transcript, push notifications when a turn ends.
 
 ## 5. The Linux server (checked 2026-11-12)
 

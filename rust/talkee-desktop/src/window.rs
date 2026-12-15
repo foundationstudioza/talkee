@@ -30,14 +30,14 @@ use qrcode::{Color as Module, QrCode};
 use crate::wizard::Wizard;
 
 const BG: Color32 = Color32::from_rgb(0x0B, 0x0D, 0x10);
-const PANEL: Color32 = Color32::from_rgb(0x12, 0x15, 0x1A);
-const LINE: Color32 = Color32::from_rgb(0x1E, 0x23, 0x2B);
-const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xEA);
-const DIM: Color32 = Color32::from_rgb(0x8B, 0x8F, 0x98);
-const FAINT: Color32 = Color32::from_rgb(0x4A, 0x4F, 0x58);
-const GREEN: Color32 = Color32::from_rgb(0x4A, 0xDE, 0x80);
-const AMBER: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
-const RED: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
+pub(crate) const PANEL: Color32 = Color32::from_rgb(0x12, 0x15, 0x1A);
+pub(crate) const LINE: Color32 = Color32::from_rgb(0x1E, 0x23, 0x2B);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xEA);
+pub(crate) const DIM: Color32 = Color32::from_rgb(0x8B, 0x8F, 0x98);
+pub(crate) const FAINT: Color32 = Color32::from_rgb(0x4A, 0x4F, 0x58);
+pub(crate) const GREEN: Color32 = Color32::from_rgb(0x4A, 0xDE, 0x80);
+pub(crate) const AMBER: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
+pub(crate) const RED: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
 
 /// Starts the window in its own process, unless one is already open.
 ///
@@ -155,6 +155,7 @@ struct App {
     devices: DevicesPanel,
     /// Files other devices sent this PC.
     inbox: InboxPanel,
+    agents: crate::agents_ui::AgentsPanel,
 }
 
 impl App {
@@ -204,10 +205,12 @@ impl App {
             }
         });
 
+        let agents = crate::agents_ui::AgentsPanel::new(port, token.clone());
         Self {
             port,
             token,
             shared,
+            agents,
             qr: None,
             touched: None,
             show_code: None,
@@ -327,6 +330,9 @@ impl eframe::App for App {
 
                     ui.add_space(20.0);
                     devices_card(ui, &mut self.devices);
+
+                    ui.add_space(20.0);
+                    crate::agents_ui::agents_card(ui, &mut self.agents);
 
                     ui.add_space(20.0);
                     inbox_card(ui, &mut self.inbox);
