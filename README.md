@@ -151,6 +151,18 @@ The phone only dials out, so a file sent *to* the phone waits on the sending dev
 collects it: when you open Talkee, and once a minute while it is streaming. It lands in
 Download/Talkee with a notification; the devices screen has a *Received files* list.
 
+## Shared clipboard and shared folders
+
+* **Clipboard:** copy text on one device and send it to another's clipboard. PC: *Send clipboard*
+  next to a device in the Talkee window. Phone: the paste icon next to a device, or Share >
+  Talkee from any app with text selected. Server: `talkeed clip <device> "text"`, and `talkeed
+  clip` prints what arrived.
+* **Shared folders:** take files from another device without anyone sending them. Share a folder
+  (PC window: *Share a folder...*; `talkee mesh share <folder>`; `talkeed share <folder>`), then
+  from another device browse it (phone: the folder icon next to a device; `talkee mesh ls
+  <device> [path]`) and take a file (`talkee mesh get <device> <path>`). Each device's Talkee
+  inbox is always shared as `Talkee`.
+
 ## How it works
 
 ```

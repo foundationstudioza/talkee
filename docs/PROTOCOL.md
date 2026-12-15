@@ -502,6 +502,35 @@ whose queue it means (every peer belongs to the same owner). A record is dropped
 soon as its file has gone or changed size. The phone saves into Download/Talkee (MediaStore; on
 Android 8 and 9, the app's own folder).
 
+**Clipboard.** Text onto another device's clipboard (`talkee-mesh/src/clip.rs`; the phone's side is
+`MeshClip` in `MeshFiles.kt` and `PhoneInbox.kt`):
+
+```
+clip.put     {text, from}  -> {}                       (text: at most 256 KiB of UTF-8)
+clip.waiting {for?}        -> {text, from, at} | null  (text kept for a phone)
+clip.taken   {for?}        -> {}
+```
+
+A PC puts the text on its clipboard and shows a notification; a server keeps it in
+`clipboard.txt` in its config folder (`talkeed clip` prints it). Text for a phone waits on the
+sender (`outbox/<phone id>/clip.json`, only the latest, for a day) and the phone collects it with
+its files.
+
+**Shared folders.** Take files from another device instead of waiting for it to send them
+(`talkee-mesh/src/share.rs`; the phone's side is `MeshShare.kt`):
+
+```
+share.list {path}          -> [{name, dir, size, modified}]   ("" lists the shared folders)
+share.read {path, offset}  -> {data, size}                    (data: base64, at most 512 KiB)
+```
+
+A device shares only folders its owner chose (`shares.json` in its config folder: `talkee mesh
+share <folder>`, `talkeed share <folder>`, or *Share a folder* in the PC window), plus its own
+inbox, always shared as `Talkee`. Paths on the wire are `<share>/<sub>/<file>`, resolved under that
+share's folder and checked to still be inside it after links are followed; `..`, absolute paths
+and drive letters are refused. Hidden files and half-received `.talkee-part` files are not
+listed. The taker writes a part file and carries on from its length when run again.
+
 **Finding a peer again.** Every mesh node advertises `_talkee-mesh._tcp.local.` (separate from the
 microphone's `_talkee._tcp`) with the SRV port = the mesh port and TXT records `id` (32 hex device
 id), `n` (name, at most 100 bytes), `k` (`pc`/`phone`/`server`), `v` (mesh version). No key and no

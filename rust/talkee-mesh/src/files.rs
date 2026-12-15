@@ -438,7 +438,7 @@ fn split_ext(name: &str) -> (&str, &str) {
 }
 
 /// `dir/name`, or `dir/name (2).ext`, … if that is taken.
-fn free_path(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn free_path(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);
     if !first.exists() {
         return first;

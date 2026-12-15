@@ -110,6 +110,9 @@ class _SendFilesScreenState extends State<SendFilesScreen> {
     );
   }
 
+  /// Text shared from another app, rather than files: it goes to the other device's clipboard.
+  bool get _isText => widget.names.length == 1 && widget.names.first.startsWith('Text: ');
+
   Widget _picker() {
     final devices = _devices;
     if (devices == null) return const SizedBox.shrink();
@@ -174,11 +177,14 @@ class _SendFilesScreenState extends State<SendFilesScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            count == 1 ? 'Sent to $to.' : '$count files sent to $to.',
+            _isText ? "Copied to $to's clipboard." : (count == 1 ? 'Sent to $to.' : '$count files sent to $to.'),
             style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 16),
           ),
           const SizedBox(height: 6),
-          const Text("They are in Talkee's inbox there.", style: TextStyle(color: Colors.white54)),
+          Text(
+            _isText ? 'Paste it there with Ctrl+V.' : "They are in Talkee's inbox there.",
+            style: const TextStyle(color: Colors.white54),
+          ),
           const SizedBox(height: 16),
           FilledButton(onPressed: _close, child: const Text('Done')),
         ],
@@ -210,6 +216,17 @@ class _SendFilesScreenState extends State<SendFilesScreen> {
         ),
       ],
     );
+  }
+}
+
+/// Puts [text] on the clipboard of the device [id]. Answers null when done, or why it failed.
+Future<String?> sendClip(String id, String text) async {
+  try {
+    return await _ch.invokeMethod<String>('sendClip', {'id': id, 'text': text});
+  } on PlatformException catch (e) {
+    return e.message ?? 'could not send';
+  } on MissingPluginException {
+    return 'not available here';
   }
 }
 

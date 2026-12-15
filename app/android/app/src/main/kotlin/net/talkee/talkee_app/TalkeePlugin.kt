@@ -221,6 +221,53 @@ class TalkeePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 }
             }
             "sendState" -> result.success(SharedFiles.state())
+            // Shared folders on another device: list {id, path} (answers the listing as JSON text,
+            // or an error), and take a file {id, path} into Download/Talkee.
+            "shareList", "shareGet" -> {
+                val all = MeshStore.peers(context)
+                val peer = all.firstOrNull { it.id == call.argument<String>("id") }
+                val path = call.argument<String>("path").orEmpty()
+                if (peer == null) {
+                    result.error("unknown-device", "that device is not on this phone any more", null)
+                } else {
+                    background("talkee-share") {
+                        try {
+                            val answer = if (call.method == "shareList") {
+                                MeshShare.list(peer, all, path).toString()
+                            } else {
+                                MeshShare.get(context, peer, all, path)
+                            }
+                            handler.post { result.success(answer) }
+                        } catch (e: Mesh.MeshException) {
+                            handler.post { result.error("refused", e.message ?: "the other device refused", null) }
+                        } catch (e: Exception) {
+                            handler.post { result.error("unreachable", "could not reach ${peer.name}. Is Talkee running there?", null) }
+                        }
+                    }
+                }
+            }
+            // Shared clipboard: put {text} on the device {id}'s clipboard. Answers null when done, or
+            // the reason it failed, in words.
+            "sendClip" -> {
+                val all = MeshStore.peers(context)
+                val peer = all.firstOrNull { it.id == call.argument<String>("id") }
+                val text = call.argument<String>("text").orEmpty()
+                if (peer == null) {
+                    result.success("that device is not on this phone any more")
+                } else {
+                    background("talkee-clip") {
+                        val why = try {
+                            MeshClip.send(peer, all, text, MeshStore.deviceName())
+                            null
+                        } catch (e: Mesh.MeshException) {
+                            e.message ?: "the other device refused"
+                        } catch (e: Exception) {
+                            "could not reach ${peer.name}. Is Talkee running there?"
+                        }
+                        handler.post { result.success(why) }
+                    }
+                }
+            }
             // Files other devices left for this phone: collect now (answers how many arrived),
             // list them, open one.
             "collectFiles" -> background("talkee-collect") {

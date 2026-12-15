@@ -62,6 +62,9 @@ pub struct Target(pub isize);
 
 #[cfg(windows)]
 pub use win::{deliver, foreground};
+/// The clipboard's text, and putting text on it (the shared clipboard uses these too).
+#[cfg(windows)]
+pub(crate) use win::{get_clipboard, set_clipboard};
 
 #[cfg(not(windows))]
 pub fn foreground() -> Target {
@@ -226,7 +229,7 @@ mod win {
         false
     }
 
-    fn get_clipboard() -> Option<String> {
+    pub(crate) fn get_clipboard() -> Option<String> {
         if !open_clipboard() {
             return None;
         }
@@ -256,7 +259,7 @@ mod win {
         text
     }
 
-    fn set_clipboard(text: &str) -> bool {
+    pub(crate) fn set_clipboard(text: &str) -> bool {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         if !open_clipboard() {
             return false;

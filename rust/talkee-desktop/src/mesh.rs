@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
+use talkee_mesh::clip::{self, Clipboard};
+use talkee_mesh::share::Shared;
 use talkee_mesh::files::{self, Inbox, Progress, Received, Sent};
 use talkee_mesh::node::{self, Handler, Node};
 use talkee_mesh::{Capability, Device, Kind, Peer, Peers, MESH_PORT};
@@ -36,6 +38,8 @@ pub fn this_device(store: &Store) -> Result<Device> {
 pub struct PcHandler {
     dir: PathBuf,
     inbox: Inbox,
+    clip: Clipboard,
+    shared: Shared,
 }
 
 /// Where files from other devices land: `Downloads\Talkee`.
@@ -54,10 +58,19 @@ impl PcHandler {
     }
 
     pub fn with_inbox(dir: PathBuf, files_to: PathBuf) -> Self {
+        let shared = Shared::new(&dir, &files_to);
         let inbox = Inbox::new(files_to, &dir).on_received(|r| {
             println!("mesh: received a file ({} bytes) from {}", r.size, r.from);
+            crate::notify::file_received(&r.name, &r.from, r.size, std::path::Path::new(&r.path));
         });
-        Self { dir, inbox }
+        let clip = Clipboard::new(&dir).on_put(|c| {
+            println!("mesh: clipboard text ({} bytes) from {}", c.text.len(), c.from);
+            #[cfg(windows)]
+            if crate::typing::set_clipboard(&c.text) {
+                crate::notify::clipboard_received(&c.from, &c.text);
+            }
+        });
+        Self { dir, inbox, clip, shared }
     }
 
     /// `dictation.status`: is dictation on, is cleanup on, and the minutes used today.
@@ -76,6 +89,12 @@ impl Handler for PcHandler {
     fn handle(&self, peer: &Peer, op: &str, body: &Value) -> Result<Option<Value>> {
         if op.starts_with("files.") {
             return self.inbox.handle(peer, op, body);
+        }
+        if op.starts_with("clip.") {
+            return self.clip.handle(peer, op, body);
+        }
+        if op.starts_with("share.") {
+            return self.shared.handle(peer, op, body);
         }
         Ok(match op {
             "dictation.status" => Some(self.dictation_status()),
@@ -201,6 +220,39 @@ impl Devices {
             .map_err(|e| anyhow!(plain_send_error(&format!("{e:#}"))))
     }
 
+    /// Sends this PC's clipboard text to the device `id`. Answers what happened, in words.
+    #[cfg(windows)]
+    pub fn send_clipboard(&self, id: &str) -> Result<String> {
+        let text = crate::typing::get_clipboard().filter(|t| !t.is_empty()).ok_or_else(|| {
+            anyhow!("There is no text on the clipboard. Copy some text first.")
+        })?;
+        let me = this_device(&self.store).map_err(|_| anyhow!("This PC's device identity could not be read."))?;
+        let name = Peers::load(&self.store).ok().and_then(|p| p.get(id).map(|p| p.name.clone())).unwrap_or_default();
+        let mut resolve = |id: &str, t: std::time::Duration| talkee_discovery::mesh::resolve_mesh_peer(id, t);
+        let kept = clip::send_to_peer(&self.store, &me.name, id, &text, &mut resolve)
+            .map_err(|e| anyhow!(plain_send_error(&format!("{e:#}"))))?;
+        Ok(if kept {
+            format!("Ready for {name}. It gets it when Talkee is open there.")
+        } else {
+            format!("Copied to {name}'s clipboard.")
+        })
+    }
+
+    /// The folders this PC shares with its other devices (the Talkee inbox is always shared too).
+    pub fn shares(&self) -> Vec<talkee_mesh::share::Share> {
+        talkee_mesh::share::list_shares(self.store.root())
+    }
+
+    /// Shares `folder`; answers the name the other devices see it under.
+    pub fn share(&self, folder: &std::path::Path) -> Result<String> {
+        talkee_mesh::share::add(self.store.root(), folder, None)
+    }
+
+    /// Stops sharing the folder called `name`.
+    pub fn unshare(&self, name: &str) -> Result<bool> {
+        talkee_mesh::share::remove(self.store.root(), name)
+    }
+
     /// Pairs with the device that printed `link`. Blocks on the network: call from a thread.
     pub fn join(&self, link: &str) -> Result<PeerRow> {
         let me = this_device(&self.store).map_err(|_| anyhow!("This PC's device identity could not be read."))?;
@@ -234,6 +286,13 @@ pub fn plain_send_error(raw: &str) -> String {
     let r = raw.to_ascii_lowercase();
     if r.contains("cancelled") {
         "Cancelled.".into()
+    } else if r.contains("too long to send") || r.contains("clipboard is empty") {
+        let last = raw.rsplit(": ").next().unwrap_or(raw);
+        let mut w = last.to_owned();
+        if let Some(c) = w.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        format!("{w}.")
     } else if r.contains("cannot be reached") || r.contains("connecting to") || r.contains("no address") {
         "Could not reach that device, directly or through another one. Is it on and is Talkee running?".into()
     } else if r.contains("declined") {

@@ -90,15 +90,44 @@ object PhoneInbox {
                 notify(context, name, from, uri)
                 got++
             }
+            // Text another device put on this phone's clipboard.
+            // An older device does not know clip.*: that is not an error.
+            val clip = runCatching { caller.callRaw("clip.waiting", JSONObject(mine.toString())) }.getOrNull() as? JSONObject
+            val text = clip?.optString("text").orEmpty()
+            if (text.isNotEmpty()) {
+                val from = clip?.optString("from").orEmpty().ifEmpty { peer.name }
+                val board = context.getSystemService(android.content.ClipboardManager::class.java)
+                runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText("Talkee", text)) }
+                caller.call("clip.taken", JSONObject(mine.toString()))
+                notifyClip(context, from, text)
+                got++
+            }
             return got
         }
+    }
+
+    private fun notifyClip(context: Context, from: String, text: String) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Received files", NotificationManager.IMPORTANCE_DEFAULT),
+            )
+        }
+        val line = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: ""
+        val n = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .setContentTitle("Clipboard from $from")
+            .setContentText("\"$line\" Long-press any text box and tap Paste.")
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify(("clip" + from).hashCode(), n) }
     }
 
     /**
      * Download/Talkee, through MediaStore on Android 10+. Before that, the app's own folder
      * (Android/data/net.talkee.talkee_app/files/Talkee), with no link to open it from.
      */
-    private fun save(context: Context, file: File, name: String): Uri? {
+    internal fun save(context: Context, file: File, name: String): Uri? {
         val safe = name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "file" }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -125,7 +154,7 @@ object PhoneInbox {
         return null
     }
 
-    private fun remember(context: Context, entry: JSONObject) {
+    internal fun remember(context: Context, entry: JSONObject) {
         synchronized(this) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val old = runCatching { JSONArray(prefs.getString(LIST, "[]")) }.getOrDefault(JSONArray())

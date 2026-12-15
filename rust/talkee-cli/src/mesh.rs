@@ -43,6 +43,26 @@ enum MeshCommand {
     Send { file: std::path::PathBuf, who: String },
     /// List files other devices sent this PC.
     Inbox,
+    /// Put TEXT on another device's clipboard (no TEXT: what comes in on stdin, so
+    /// `Get-Clipboard | talkee mesh clip <device>` sends this PC's clipboard).
+    Clip { who: String, text: Option<String> },
+    /// Share a folder of this PC with your other devices.
+    Share {
+        folder: std::path::PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Stop sharing a folder.
+    Unshare { name: String },
+    /// List what a device shares: its shared folders, or one folder inside them.
+    Ls { who: String, path: Option<String> },
+    /// Take a file from a device's shared folders into Downloads\Talkee (or --to). Resumes.
+    Get {
+        who: String,
+        path: String,
+        #[arg(long)]
+        to: Option<std::path::PathBuf>,
+    },
 }
 
 pub fn run(args: MeshArgs) -> Result<()> {
@@ -129,6 +149,74 @@ pub fn run(args: MeshArgs) -> Result<()> {
                 sent.path,
                 size as f64 / 1_048_576.0 / secs.max(0.001)
             );
+        }
+        MeshCommand::Clip { who, text } => {
+            let text = match text {
+                Some(t) => t,
+                None => {
+                    let mut t = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)?;
+                    t.trim_end_matches(['\r', '\n']).to_owned()
+                }
+            };
+            let mut resolve = |id: &str, t: std::time::Duration| {
+                talkee_discovery::mesh::resolve_mesh_peer(id, t)
+            };
+            if talkee_mesh::clip::send_to_peer(&store, &me.name, &who, &text, &mut resolve)? {
+                println!("{who} is a phone: the text waits here until Talkee on it collects it (when it is open).");
+            } else {
+                println!("Copied to {who}'s clipboard.");
+            }
+        }
+        MeshCommand::Share { folder, name } => {
+            let name = talkee_mesh::share::add(store.root(), &folder, name.as_deref())?;
+            println!("Shared {} as {name}. Your other devices can now list it and take files from it.", folder.display());
+            println!("Talkee on this PC must be running for them to reach it.");
+        }
+        MeshCommand::Unshare { name } => {
+            if talkee_mesh::share::remove(store.root(), &name)? {
+                println!("{name} is no longer shared.");
+            } else {
+                println!("Nothing is shared as {name}.");
+            }
+        }
+        MeshCommand::Ls { who, path } => {
+            let mut resolve = |id: &str, t: std::time::Duration| {
+                talkee_discovery::mesh::resolve_mesh_peer(id, t)
+            };
+            let (_, mut caller) = talkee_mesh::node::connect_caller(&store, &who, &mut resolve)?;
+            let list = talkee_mesh::share::list(caller.as_mut(), path.as_deref().unwrap_or(""))?;
+            if list.is_empty() {
+                println!("(empty)");
+            }
+            for e in list {
+                if e.dir {
+                    println!("{}/", e.name);
+                } else {
+                    println!("{:<48} {:>12} B", e.name, e.size);
+                }
+            }
+        }
+        MeshCommand::Get { who, path, to } => {
+            let mut resolve = |id: &str, t: std::time::Duration| {
+                talkee_discovery::mesh::resolve_mesh_peer(id, t)
+            };
+            let (_, mut caller) = talkee_mesh::node::connect_caller(&store, &who, &mut resolve)?;
+            let dest = to.unwrap_or_else(|| {
+                let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
+                std::path::PathBuf::from(home).join("Downloads").join("Talkee")
+            });
+            let mut last = u64::MAX;
+            let saved = talkee_mesh::share::get(caller.as_mut(), &path, &dest, &mut |done, size| {
+                let pct = (done * 100).checked_div(size).unwrap_or(100);
+                if pct != last {
+                    last = pct;
+                    eprint!("\r{pct:>3}%  {} of {} KB", done >> 10, size >> 10);
+                }
+                true
+            })?;
+            eprintln!();
+            println!("Saved as {}", saved.display());
         }
         MeshCommand::Inbox => {
             let list = talkee_mesh::files::recent(store.root(), 20);

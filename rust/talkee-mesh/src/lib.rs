@@ -10,10 +10,12 @@
 //! No platform code: the store decides how secrets are protected on each OS.
 #![forbid(unsafe_code)]
 
+pub mod clip;
 pub mod files;
 pub mod identity;
 pub mod node;
 pub mod peers;
+pub mod share;
 pub mod wire;
 
 pub use identity::{Capability, Device, Kind};

@@ -32,12 +32,14 @@ mod args;
 mod dictation;
 mod engine;
 mod firewall;
+mod folder_pick;
 mod hotkey;
 mod icon;
 mod logging;
 mod message_pump;
 mod mesh;
 mod mic;
+mod notify;
 mod overlay;
 #[cfg(windows)]
 #[cfg(windows)]

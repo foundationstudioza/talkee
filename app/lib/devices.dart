@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'browse.dart';
 import 'send.dart';
 
 /// Same channel as the rest of the app (`TalkeePlugin.kt`). Keys never come through it: the engine
@@ -118,6 +119,25 @@ class _DevicesScreenState extends State<DevicesScreen> {
     if (mounted) setState(() => _devices = found);
   }
 
+  /// Puts the text this phone copied on [d]'s clipboard.
+  Future<void> _sendClip(MeshDevice d) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text ?? '';
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (text.isEmpty) {
+      messenger.showSnackBar(const SnackBar(content: Text('Nothing copied yet. Copy some text first.')));
+      return;
+    }
+    setState(() => _busy = d.id);
+    final why = await sendClip(d.id, text);
+    if (!mounted) return;
+    setState(() => _busy = null);
+    messenger.showSnackBar(
+      SnackBar(content: Text(why == null ? "Copied to ${d.name}'s clipboard." : 'Not sent: $why.')),
+    );
+  }
+
   Future<void> _forget(MeshDevice d) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -223,6 +243,21 @@ class _DevicesScreenState extends State<DevicesScreen> {
                           : Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (d.kind != 'phone')
+                                  IconButton(
+                                    key: Key('browse-${d.id}'),
+                                    tooltip: 'Shared files',
+                                    icon: const Icon(Icons.folder_open_rounded, size: 20),
+                                    onPressed: () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(builder: (_) => BrowseScreen(id: d.id, name: d.name)),
+                                    ),
+                                  ),
+                                IconButton(
+                                  key: Key('clip-${d.id}'),
+                                  tooltip: 'Send clipboard',
+                                  icon: const Icon(Icons.content_paste_go_rounded, size: 20),
+                                  onPressed: _busy == null ? () => _sendClip(d) : null,
+                                ),
                                 TextButton(
                                   onPressed: _busy == null ? () => _status(d) : null,
                                   child: const Text('Status'),

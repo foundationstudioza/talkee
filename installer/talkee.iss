@@ -39,7 +39,8 @@ Name: "desktopicon"; Description: "Put a Talkee shortcut on the desktop"; GroupD
 Source: "..\target\release\talkee-app.exe"; DestDir: "{app}"; DestName: "Talkee.exe"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Talkee"; Filename: "{app}\Talkee.exe"
+; The app id lets Windows show "file arrived" notifications under Talkee's name (notify.rs).
+Name: "{userprograms}\Talkee"; Filename: "{app}\Talkee.exe"; AppUserModelID: "FoundationStudio.Talkee"
 Name: "{userdesktop}\Talkee"; Filename: "{app}\Talkee.exe"; Tasks: desktopicon
 ; Right-click a file > Send to > Talkee device: opens the window that picks the device.
 Name: "{usersendto}\Talkee device"; Filename: "{app}\Talkee.exe"; Parameters: "--send"

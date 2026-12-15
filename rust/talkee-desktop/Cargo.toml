@@ -52,6 +52,8 @@ talkee-crypto = { workspace = true }
 # not depend on it directly.
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.24", default-features = false }
+# "File received" notifications (Windows toasts), with no browser engine.
+tauri-winrt-notification = "0.8"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -65,4 +67,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_LibraryLoader",
     "Win32_Graphics_Gdi",
+    # The "Share a folder" picker (SHBrowseForFolderW) frees what it returns with CoTaskMemFree.
+    "Win32_System_Com",
+    "Win32_UI_Shell_Common",
 ] }

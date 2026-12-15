@@ -20,6 +20,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 use talkee_mesh::node::{self, Handler, Node};
 use talkee_mesh::files::{self, Inbox};
+use talkee_mesh::clip::Clipboard;
 use talkee_mesh::{Capability, Device, Kind, Peer, Peers, MESH_PORT};
 use talkee_store::Store;
 
@@ -66,6 +67,29 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// Shared clipboard. With no device: print the last text another device sent here. With a
+    /// device: send TEXT there (or, with no TEXT, what comes in on stdin).
+    Clip {
+        who: Option<String>,
+        text: Option<String>,
+    },
+    /// Share a folder with your other devices (they can list it and take files from it).
+    Share {
+        folder: std::path::PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Stop sharing a folder.
+    Unshare { name: String },
+    /// List what a device shares: its shared folders, or one folder inside them.
+    Ls { who: String, path: Option<String> },
+    /// Take a file from a device's shared folders, into ~/Talkee/inbox (or --to). Resumes.
+    Get {
+        who: String,
+        path: String,
+        #[arg(long)]
+        to: Option<std::path::PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -80,6 +104,22 @@ fn main() -> Result<()> {
         Command::Service => service(),
         Command::Send { file, who } => send(&store, &device, &file, &who),
         Command::Inbox { limit } => inbox(&store, limit),
+        Command::Clip { who, text } => clip(&store, &device, who, text),
+        Command::Share { folder, name } => {
+            let name = talkee_mesh::share::add(store.root(), &folder, name.as_deref())?;
+            println!("Shared {} as {name}. Your other devices can now list it and take files from it.", folder.display());
+            Ok(())
+        }
+        Command::Unshare { name } => {
+            if talkee_mesh::share::remove(store.root(), &name)? {
+                println!("{name} is no longer shared.");
+            } else {
+                println!("Nothing is shared as {name}.");
+            }
+            Ok(())
+        }
+        Command::Ls { who, path } => ls(&store, &who, path.as_deref().unwrap_or("")),
+        Command::Get { who, path, to } => get(&store, &who, &path, to),
     }
 }
 
@@ -120,7 +160,15 @@ fn run(store: Store, device: Device, port: u16) -> Result<()> {
     node::spawn_sync(node.clone(), std::time::Duration::from_secs(60));
     let inbox = Inbox::new(inbox_dir()?, node.store.root())
         .on_received(|r| println!("received {} ({} bytes) from {}", r.name, r.size, r.from));
-    node::serve(node, listener, Arc::new(Server { inbox }))
+    let clip_file = node.store.root().join(CLIP_FILE);
+    let clip = Clipboard::new(node.store.root()).on_put(move |c| {
+        println!("clipboard text ({} bytes) from {}", c.text.len(), c.from);
+        if let Err(e) = std::fs::write(&clip_file, &c.text) {
+            eprintln!("could not keep the clipboard text: {e}");
+        }
+    });
+    let shared = talkee_mesh::share::Shared::new(node.store.root(), &inbox_dir()?);
+    node::serve(node, listener, Arc::new(Server { inbox, clip, shared }))
 }
 
 /// Where files from other devices land: `~/Talkee/inbox`.
@@ -132,12 +180,23 @@ fn inbox_dir() -> Result<std::path::PathBuf> {
 /// Operations a server adds.
 struct Server {
     inbox: Inbox,
+    clip: Clipboard,
+    shared: talkee_mesh::share::Shared,
 }
+
+/// The last text another device put on this server's clipboard, in the config folder.
+const CLIP_FILE: &str = "clipboard.txt";
 
 impl Handler for Server {
     fn handle(&self, peer: &Peer, op: &str, body: &Value) -> Result<Option<Value>> {
         if op.starts_with("files.") {
             return self.inbox.handle(peer, op, body);
+        }
+        if op.starts_with("clip.") {
+            return self.clip.handle(peer, op, body);
+        }
+        if op.starts_with("share.") {
+            return self.shared.handle(peer, op, body);
         }
         Ok(match op {
             "system.status" => Some(status()),
@@ -164,6 +223,69 @@ fn send(store: &Store, me: &Device, file: &std::path::Path, who: &str) -> Result
         return Ok(());
     }
     println!("Sent. Saved on {who} as {} ({:.1} s).", sent.path, started.elapsed().as_secs_f32());
+    Ok(())
+}
+
+fn clip(store: &Store, me: &Device, who: Option<String>, text: Option<String>) -> Result<()> {
+    let Some(who) = who else {
+        match std::fs::read_to_string(store.root().join(CLIP_FILE)) {
+            Ok(t) => print!("{t}"),
+            Err(_) => eprintln!("No device has sent text here yet."),
+        }
+        return Ok(());
+    };
+    let text = match text {
+        Some(t) => t,
+        None => {
+            let mut t = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)?;
+            t
+        }
+    };
+    let mut resolve = |id: &str, t: std::time::Duration| talkee_discovery::mesh::resolve_mesh_peer(id, t);
+    if talkee_mesh::clip::send_to_peer(store, &me.name, &who, &text, &mut resolve)? {
+        println!("{who} is a phone: the text waits here until Talkee on it collects it (when it is open).");
+    } else {
+        println!("Copied to {who}'s clipboard.");
+    }
+    Ok(())
+}
+
+fn ls(store: &Store, who: &str, path: &str) -> Result<()> {
+    let mut resolve = |id: &str, t: std::time::Duration| talkee_discovery::mesh::resolve_mesh_peer(id, t);
+    let (_, mut caller) = node::connect_caller(store, who, &mut resolve)?;
+    let list = talkee_mesh::share::list(caller.as_mut(), path)?;
+    if list.is_empty() {
+        println!("(empty)");
+    }
+    for e in list {
+        if e.dir {
+            println!("{}/", e.name);
+        } else {
+            println!("{:<48} {:>10}", e.name, human(e.size));
+        }
+    }
+    Ok(())
+}
+
+fn get(store: &Store, who: &str, path: &str, to: Option<std::path::PathBuf>) -> Result<()> {
+    let mut resolve = |id: &str, t: std::time::Duration| talkee_discovery::mesh::resolve_mesh_peer(id, t);
+    let (_, mut caller) = node::connect_caller(store, who, &mut resolve)?;
+    let dest = match to {
+        Some(d) => d,
+        None => inbox_dir()?,
+    };
+    let mut last = u64::MAX;
+    let saved = talkee_mesh::share::get(caller.as_mut(), path, &dest, &mut |done, size| {
+        let pct = (done * 100).checked_div(size).unwrap_or(100);
+        if pct != last {
+            last = pct;
+            eprint!("\r{pct:>3}%  {} of {}", human(done), human(size));
+        }
+        true
+    })?;
+    eprintln!();
+    println!("Saved as {}", saved.display());
     Ok(())
 }
 

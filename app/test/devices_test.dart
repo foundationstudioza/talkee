@@ -33,6 +33,8 @@ void main() {
             case 'meshForget':
               peers = [];
               return true;
+            case 'sendClip':
+              return null;
             case 'meshCall':
               final op = (call.arguments as Map)['op'];
               return op == 'device.info'
@@ -83,5 +85,23 @@ void main() {
 
   test('describeAnswer flattens nested answers', () {
     expect(describeAnswer({'a': 1, 'b': {'c': 2}}), 'a: 1\nb:\n  c: 2');
+  });
+
+  testWidgets('Send clipboard sends the copied text to that device', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.getData') return {'text': 'hello pc'};
+          return null;
+        });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(const MaterialApp(home: DevicesScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('clip-${'ab' * 16}')));
+    await tester.pumpAndSettle();
+    final sent = calls.where((c) => c.method == 'sendClip').single.arguments as Map;
+    expect(sent['text'], 'hello pc');
+    expect(sent['id'], 'ab' * 16);
+    expect(find.text("Copied to compaq's clipboard."), findsOneWidget);
   });
 }

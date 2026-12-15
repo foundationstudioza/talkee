@@ -664,22 +664,53 @@ struct InboxPanel {
     devices: Option<crate::mesh::Devices>,
     rows: Vec<talkee_mesh::files::Received>,
     read: Instant,
+    shares: Vec<talkee_mesh::share::Share>,
+    /// The folder picker, open on its own thread: the folder chosen once it closes.
+    picking: Option<Arc<Mutex<Option<Option<std::path::PathBuf>>>>>,
+    message: Option<(String, Color32)>,
 }
 
 impl InboxPanel {
     fn load() -> Self {
         let devices = crate::mesh::Devices::open().ok();
         let rows = devices.as_ref().map(|d| d.received(5)).unwrap_or_default();
-        InboxPanel { devices, rows, read: Instant::now() }
+        let shares = devices.as_ref().map(|d| d.shares()).unwrap_or_default();
+        InboxPanel { devices, rows, read: Instant::now(), shares, picking: None, message: None }
     }
 
     fn poll(&mut self) {
+        if let Some(slot) = &self.picking {
+            let done = slot.lock().ok().and_then(|mut s| s.take());
+            if let Some(chosen) = done {
+                self.picking = None;
+                if let (Some(folder), Some(d)) = (chosen, &self.devices) {
+                    self.message = Some(match d.share(&folder) {
+                        Ok(name) => (format!("Shared as {name}. Your other devices can take files from it."), GREEN),
+                        Err(e) => (e.to_string(), RED),
+                    });
+                    self.shares = d.shares();
+                }
+            }
+        }
         if self.read.elapsed() > Duration::from_secs(3) {
             if let Some(d) = &self.devices {
                 self.rows = d.received(5);
             }
             self.read = Instant::now();
         }
+    }
+
+    fn pick(&mut self, ctx: &egui::Context) {
+        let slot = Arc::new(Mutex::new(None));
+        self.picking = Some(Arc::clone(&slot));
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let chosen = crate::folder_pick::pick_folder("Choose a folder to share with your other Talkee devices");
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(chosen);
+            }
+            ctx.request_repaint();
+        });
     }
 }
 
@@ -752,6 +783,45 @@ fn inbox_card(ui: &mut egui::Ui, panel: &mut InboxPanel) {
     if ui.button("Open the Talkee folder").clicked() {
         show_in_explorer(&crate::mesh::inbox_dir(), false);
     }
+
+    ui.add_space(12.0);
+    ui.label(egui::RichText::new("Shared folders").size(13.5).strong());
+    ui.add_space(2.0);
+    ui.label(
+        egui::RichText::new(
+            "Your other devices can open these and take files from them (the Talkee folder always). \
+             Only your own paired devices can, and only while Talkee runs here.",
+        )
+        .color(DIM)
+        .size(12.0),
+    );
+    ui.add_space(4.0);
+    let mut unshare = None;
+    for s in &panel.shares {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(&s.name).size(13.0).strong());
+            ui.label(egui::RichText::new(&s.path).color(DIM).size(12.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Stop sharing").clicked() {
+                    unshare = Some(s.name.clone());
+                }
+            });
+        });
+    }
+    if let (Some(name), Some(d)) = (unshare, panel.devices.as_ref()) {
+        let _ = d.unshare(&name);
+        panel.shares = d.shares();
+        panel.message = Some((format!("{name} is no longer shared."), GREEN));
+    }
+    let picking = panel.picking.is_some();
+    if ui.add_enabled(!picking && panel.devices.is_some(), egui::Button::new("Share a folder...")).clicked() {
+        let ctx = ui.ctx().clone();
+        panel.pick(&ctx);
+    }
+    if let Some((text, colour)) = &panel.message {
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(text.as_str()).color(*colour).size(12.0));
+    }
 }
 
 /// The devices card's state. Pairing dials the other device, which can take seconds, so it runs on
@@ -767,7 +837,11 @@ struct DevicesPanel {
     message: Option<(String, Color32)>,
     /// An invite on screen for a phone to scan, and when it was made (it works for 15 minutes).
     invite_qr: Option<(usize, Vec<bool>, Instant)>,
+    /// A clipboard send under way: its answer, in words, once done.
+    clip: Option<ClipSlot>,
 }
+
+type ClipSlot = Arc<Mutex<Option<Result<String, String>>>>;
 
 type PairingSlot = Arc<Mutex<Option<Result<crate::mesh::PeerRow, String>>>>;
 
@@ -775,7 +849,16 @@ impl DevicesPanel {
     fn load() -> Self {
         let devices = crate::mesh::Devices::open().ok();
         let rows = devices.as_ref().map(|d| d.list()).unwrap_or_default();
-        DevicesPanel { devices, rows, read: Instant::now(), link: String::new(), pairing: None, message: None, invite_qr: None }
+        DevicesPanel {
+            devices,
+            rows,
+            read: Instant::now(),
+            link: String::new(),
+            pairing: None,
+            message: None,
+            invite_qr: None,
+            clip: None,
+        }
     }
 
     /// Picks up a finished pairing, and re-reads the list every few seconds: the app updates
@@ -794,12 +877,38 @@ impl DevicesPanel {
                 }
             }
         }
+        if let Some(slot) = &self.clip {
+            let done = slot.lock().ok().and_then(|mut s| s.take());
+            if let Some(result) = done {
+                self.clip = None;
+                self.message = Some(match result {
+                    Ok(words) => (words, GREEN),
+                    Err(why) => (why, RED),
+                });
+            }
+        }
         if self.read.elapsed() > Duration::from_secs(3) {
             if let Some(d) = &self.devices {
                 self.rows = d.list();
             }
             self.read = Instant::now();
         }
+    }
+
+    /// Sends this PC's clipboard to the device `id`, off the window's thread.
+    fn send_clipboard(&mut self, id: String, ctx: &egui::Context) {
+        let Some(devices) = self.devices.clone() else { return };
+        let slot: ClipSlot = Arc::new(Mutex::new(None));
+        self.clip = Some(Arc::clone(&slot));
+        self.message = Some(("Sending the clipboard...".to_string(), DIM));
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = devices.send_clipboard(&id).map_err(|e| e.to_string());
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(result);
+            }
+            ctx.request_repaint();
+        });
     }
 
     fn start_pairing(&mut self, ctx: &egui::Context) {
@@ -843,6 +952,11 @@ fn devices_card(ui: &mut egui::Ui, panel: &mut DevicesPanel) {
     }
 
     let mut forget = None;
+    let mut send_clip = None;
+    let clip_busy = panel.clip.is_some();
+    if clip_busy {
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
+    }
     Frame::default()
         .fill(PANEL)
         .stroke(Stroke::new(1.0_f32, LINE))
@@ -872,11 +986,19 @@ fn devices_card(ui: &mut egui::Ui, panel: &mut DevicesPanel) {
                         if ui.button("Forget").clicked() {
                             forget = Some(row.id.clone());
                         }
+                        let tip = "Put the text you copied on this PC onto that device's clipboard";
+                        if ui.add_enabled(!clip_busy, egui::Button::new("Send clipboard")).on_hover_text(tip).clicked() {
+                            send_clip = Some(row.id.clone());
+                        }
                     });
                 });
                 ui.add_space(4.0);
             }
         });
+    if let Some(id) = send_clip {
+        let ctx = ui.ctx().clone();
+        panel.send_clipboard(id, &ctx);
+    }
     if let (Some(id), Some(d)) = (forget, panel.devices.as_ref()) {
         panel.message = Some(match d.forget(&id) {
             Ok(()) => ("Device forgotten. It can no longer connect.".to_string(), GREEN),

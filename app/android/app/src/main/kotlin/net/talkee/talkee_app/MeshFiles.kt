@@ -203,8 +203,25 @@ object MeshFiles {
  * The share grant lets this process read the files while it lives, so they are sent from here
  * rather than copied anywhere first.
  */
+/** Shared clipboard (`clip.*`, see talkee-mesh/src/clip.rs): text onto another device's clipboard. */
+object MeshClip {
+    /** Largest text sent in one go, as on the other side. */
+    const val MAX_TEXT = 256 * 1024
+
+    /** Puts [text] on [peer]'s clipboard, directly or through another device. Blocks. */
+    fun send(peer: MeshPeer, all: List<MeshPeer>, text: String, myName: String) {
+        if (text.isEmpty()) throw Mesh.MeshException("there is no text to send")
+        if (text.toByteArray().size > MAX_TEXT) throw Mesh.MeshException("that text is too long to send")
+        if (peer.kind == "phone") throw Mesh.MeshException("a phone cannot receive from another phone yet")
+        val (caller, closer) = MeshFiles.connect(peer, all)
+        closer.use { caller.call("clip.put", JSONObject().put("text", text).put("from", myName)) }
+    }
+}
+
 object SharedFiles {
     @Volatile private var uris: List<Uri> = emptyList()
+    /** Text shared from another app (no file): it goes to the other device's clipboard. */
+    @Volatile private var text: String? = null
     private val lock = Any()
     private var state: Map<String, Any?> = mapOf("running" to false)
     @Volatile private var cancel = false
@@ -218,11 +235,24 @@ object SharedFiles {
                 intent.parcelables(android.content.Intent.EXTRA_STREAM)
             else -> return
         }
-        if (got.isNotEmpty()) uris = got
+        if (got.isNotEmpty()) {
+            uris = got
+            text = null
+        } else if (intent.action == android.content.Intent.ACTION_SEND) {
+            val shared = intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString()
+            if (!shared.isNullOrEmpty()) {
+                text = shared
+                uris = emptyList()
+            }
+        }
     }
 
-    /** Display names of the shared files, or empty when nothing is waiting. */
-    fun names(context: Context): List<String> = uris.map { uri ->
+    /** Display names of the shared files, or empty when nothing is waiting. Shared text shows as
+     * one entry starting "Text: ". */
+    fun names(context: Context): List<String> = text?.let { t ->
+        val line = t.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
+        listOf("Text: \"" + line.take(60) + (if (line.length > 60 || t.trim().lines().size > 1) "…" else "") + "\"")
+    } ?: uris.map { uri ->
         var name = uri.lastPathSegment ?: "file"
         runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -234,6 +264,7 @@ object SharedFiles {
 
     fun clear() {
         uris = emptyList()
+        text = null
     }
 
     fun state(): Map<String, Any?> = synchronized(lock) { state }
@@ -247,6 +278,7 @@ object SharedFiles {
     /** Sends every shared file to [peer] on a background thread. False if one is already running. */
     fun start(context: Context, peer: MeshPeer, all: List<MeshPeer>, myName: String): Boolean {
         val files = uris
+        val words = text
         synchronized(lock) {
             if (state["running"] == true) return false
             state = mapOf("running" to true, "to" to peer.name, "count" to files.size, "index" to 0,
@@ -255,6 +287,11 @@ object SharedFiles {
         cancel = false
         Thread({
             try {
+                if (words != null) {
+                    set(mapOf("name" to "Text", "count" to 1))
+                    MeshClip.send(peer, all, words, myName)
+                    text = null
+                }
                 files.forEachIndexed { i, uri ->
                     set(mapOf("index" to i, "done" to 0L, "size" to 0L, "name" to "", "preparing" to true))
                     val file = MeshFiles.describe(context, uri)
