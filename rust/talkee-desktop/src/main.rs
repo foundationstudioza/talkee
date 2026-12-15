@@ -663,6 +663,16 @@ fn log_panics() {
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
 
+    // `talkee-app --approval-mcp <session folder>`: started by Claude Code (through the agent host)
+    // to ask the person before it acts. Talks MCP on stdin/stdout, nothing else.
+    if argv.first().map(String::as_str) == Some("--approval-mcp") {
+        let Some(dir) = argv.get(1) else { return ExitCode::FAILURE };
+        return match talkee_agents::approvals::serve(std::path::Path::new(dir)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
+
     // `talkee-app --window <port> <token>`: the window, in its own process. See `window`.
     #[cfg(windows)]
     if argv.first().map(String::as_str) == Some("--window") {

@@ -540,11 +540,18 @@ turn resumes the agent's own conversation. What it prints becomes one set of eve
 ```
 agents.list                                -> [{id, name, version}]
 agents.sessions                            -> [{id, agent, cwd, title, mode, status, last, ...}]
-agents.start  {agent, cwd, prompt, mode?}  -> {id}            mode: read_only (default) | edit
+agents.start  {agent, cwd, prompt, mode?}  -> {id}            mode: read_only (default) | ask | edit
 agents.send   {id, prompt, mode?}          -> {}              refused while a turn runs
 agents.events {id, after}                  -> {events, more, session}
 agents.stop   {id}                         -> {}
+agents.approve {id, rid, allow}            -> {}              answers a question (mode ask)
 ```
+
+Mode `ask` (Claude Code): Talkee starts Claude with `--permission-prompt-tool
+mcp__talkee__approve` and a one-tool MCP server (the Talkee program itself, hidden argument
+`--approval-mcp` / `approval-mcp`). When Claude wants to do more than read, that server writes the
+question into the session folder and waits; `agents.events` lists it under `pending: [{rid, tool,
+detail, at}]` until a device answers with `agents.approve`. No answer in 30 minutes is a no.
 
 Events: `user {text, from}`, `text {text}`, `tool {id, name, detail}`, `tool_done {id, ok,
 output}`, `denied {what}`, `note {text}`, `done {cost_usd?}`, `failed {message}`, each with

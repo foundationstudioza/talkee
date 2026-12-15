@@ -33,6 +33,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Serves the approval tool to Claude Code (started by talkeed itself).
+    #[command(hide = true)]
+    ApprovalMcp { dir: std::path::PathBuf },
     /// Answer paired devices.
     Run {
         #[arg(long, default_value_t = MESH_PORT)]
@@ -93,6 +96,10 @@ enum Command {
 }
 
 fn main() -> Result<()> {
+    let cli = Cli::parse();
+    if let Command::ApprovalMcp { dir } = &cli.command {
+        return talkee_agents::approvals::serve(dir);
+    }
     let store = Store::open()?;
     // It offers agents only when one is installed here (`claude`, `codex`).
     let mut caps = vec![Capability::Files];
@@ -100,7 +107,8 @@ fn main() -> Result<()> {
         caps.push(Capability::Agents);
     }
     let device = Device::load_or_create(&store, Kind::Server, &caps)?;
-    match Cli::parse().command {
+    match cli.command {
+        Command::ApprovalMcp { .. } => unreachable!("answered above"),
         Command::Run { port } => run(store, device, port),
         Command::Pair { host, port, no_qr } => pair(store, device, host, port, no_qr),
         Command::Peers => peers(&store),
@@ -174,6 +182,9 @@ fn run(store: Store, device: Device, port: u16) -> Result<()> {
     });
     let shared = talkee_mesh::share::Shared::new(node.store.root(), &inbox_dir()?);
     let agents = talkee_agents::Host::new(node.store.root());
+    if let Ok(me) = std::env::current_exe() {
+        agents.set_approval_server(me, vec!["approval-mcp".into()]);
+    }
     node::serve(node, listener, Arc::new(Server { inbox, clip, shared, agents }))
 }
 

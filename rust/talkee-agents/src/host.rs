@@ -13,7 +13,10 @@
 //! agents.send   {id, prompt, mode?}           -> {}   (mode changes it from this turn on)
 //! agents.events {id, after}                   -> {events: [Logged], more, session: Meta}
 //! agents.stop   {id}                          -> {}
+//! agents.approve {id, rid, allow}             -> {}   answers a question from an `ask` session
 //! ```
+//!
+//! `agents.events` also answers `pending`: questions waiting for a person ([`approvals::Ask`]).
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -26,6 +29,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::approvals;
 use crate::events::{parse, Event, Logged};
 use crate::{detect, Agent, AgentInfo};
 use talkee_mesh::Peer;
@@ -45,6 +49,9 @@ pub enum Mode {
     ReadOnly,
     /// Also edit files in the session's folder (and, for Codex, run commands sandboxed to it).
     Edit,
+    /// Read freely; anything more is asked of the person, live, on any of their devices
+    /// ([`crate::approvals`]). Claude Code only; Codex treats it as read-only.
+    Ask,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +81,10 @@ pub struct Meta {
     /// The start of the agent's latest words.
     #[serde(default)]
     pub last: String,
+    /// The Talkee process running its turn, while one runs: a session marked working whose process
+    /// has gone was cut off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_pid: Option<u32>,
 }
 
 type Finder = Box<dyn Fn(Agent) -> Option<(PathBuf, Vec<String>)> + Send + Sync>;
@@ -90,7 +101,14 @@ pub struct Host {
     agents: Mutex<Option<(Instant, Vec<AgentInfo>)>>,
     /// How to run an agent: program and arguments before Talkee's own. Replaced in tests.
     finder: Finder,
+    /// Told when a turn ends (finished, failed or stopped), with the session as it then stands.
+    on_turn_end: Mutex<Option<OnTurnEnd>>,
+    /// The command that serves [`crate::approvals`] (this program with a hidden argument), followed by
+    /// the session folder. Without it, `Ask` is read-only.
+    approver: Mutex<Option<(PathBuf, Vec<String>)>>,
 }
+
+type OnTurnEnd = Box<dyn Fn(&Meta) + Send + Sync>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -124,14 +142,26 @@ impl Host {
             meta_lock: Mutex::default(),
             agents: Mutex::default(),
             finder,
+            on_turn_end: Mutex::default(),
+            approver: Mutex::default(),
         });
         for m in host.sessions() {
-            if m.status == Status::Working {
+            if m.status == Status::Working && !m.host_pid.is_some_and(process_alive) {
                 let _ = host.append(&m.id, Event::Note { text: "Talkee closed while this was working.".into() });
                 let _ = host.update(&m.id, |m| m.status = Status::Stopped);
             }
         }
         host
+    }
+
+    /// What to do when a turn ends (a PC shows a notification).
+    pub fn set_on_turn_end(&self, f: impl Fn(&Meta) + Send + Sync + 'static) {
+        *lock(&self.on_turn_end) = Some(Box::new(f));
+    }
+
+    /// How to start the approval server: `program args… <session folder>`.
+    pub fn set_approval_server(&self, program: PathBuf, args: Vec<String>) {
+        *lock(&self.approver) = Some((program, args));
     }
 
     /// The agents installed here; asked again after ten minutes.
@@ -243,6 +273,7 @@ impl Host {
             created: t,
             updated: t,
             last: String::new(),
+            host_pid: None,
         })?;
         self.send(&id, prompt, from)?;
         Ok(id)
@@ -266,7 +297,10 @@ impl Host {
         }
         lock(&self.stopping).remove(id);
         let _ = self.append(id, Event::User { text: prompt.to_owned(), from: from.to_owned() });
-        let _ = self.update(id, |m| m.status = Status::Working);
+        let _ = self.update(id, |m| {
+            m.status = Status::Working;
+            m.host_pid = Some(std::process::id());
+        });
         let host = Arc::clone(self);
         let (id, prompt) = (id.to_owned(), prompt.to_owned());
         std::thread::Builder::new()
@@ -274,7 +308,14 @@ impl Host {
             .spawn(move || {
                 let status = host.turn(&meta, &prompt);
                 lock(&host.running).remove(&id);
-                let _ = host.update(&id, |m| m.status = status);
+                if let Ok(m) = host.update(&id, |m| {
+                    m.status = status;
+                    m.host_pid = None;
+                }) {
+                    if let Some(f) = lock(&host.on_turn_end).as_ref() {
+                        f(&m);
+                    }
+                }
             })
             .context("could not start a thread")?;
         Ok(())
@@ -310,6 +351,24 @@ impl Host {
             return fail(format!("{} is not installed on this device", meta.agent.label()));
         };
         args.extend(arguments(meta.agent, meta.mode, meta.agent_session.as_deref()));
+        let session_dir = self.root.join(id);
+        approvals::clear(&session_dir);
+        if meta.agent == Agent::Claude && meta.mode == Mode::Ask {
+            if let Some((server, server_args)) = lock(&self.approver).clone() {
+                let mut a = server_args;
+                a.push(session_dir.to_string_lossy().into_owned());
+                let config = json!({"mcpServers": {"talkee": {"type": "stdio", "command": server, "args": a}}});
+                let path = session_dir.join("mcp.json");
+                if fs::write(&path, config.to_string()).is_ok() {
+                    args.extend([
+                        "--mcp-config".to_owned(),
+                        path.to_string_lossy().into_owned(),
+                        "--permission-prompt-tool".to_owned(),
+                        "mcp__talkee__approve".to_owned(),
+                    ]);
+                }
+            }
+        }
         let mut cmd = Command::new(&program);
         cmd.args(&args).current_dir(&meta.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         no_window(&mut cmd);
@@ -359,6 +418,7 @@ impl Host {
         if let Some(t) = err_reader {
             let _ = t.join();
         }
+        approvals::clear(&session_dir);
         if lock(&self.stopping).remove(id) {
             let _ = self.append(id, Event::Note { text: "Stopped.".into() });
             return Status::Stopped;
@@ -408,7 +468,17 @@ impl Host {
             "agents.events" => {
                 let id = id()?;
                 let (events, more) = self.events(id, body["after"].as_u64().unwrap_or(0))?;
-                json!({ "events": events, "more": more, "session": self.meta(id)? })
+                let pending = approvals::pending(&self.dir(id)?);
+                json!({ "events": events, "more": more, "session": self.meta(id)?, "pending": pending })
+            }
+            "agents.approve" => {
+                let id = id()?;
+                let rid = body["rid"].as_str().context("needs `rid`")?;
+                let allow = body["allow"].as_bool().context("needs `allow`")?;
+                let ask = approvals::answer(&self.dir(id)?, rid, allow)?;
+                let word = if allow { "Allowed" } else { "Refused" };
+                let _ = self.append(id, Event::Note { text: format!("{word} by {from}: {} {}", ask.tool, ask.detail) });
+                json!({})
             }
             "agents.stop" => {
                 self.stop(id()?)?;
@@ -425,7 +495,7 @@ pub fn arguments(agent: Agent, mode: Mode, resume: Option<&str>) -> Vec<String> 
     match agent {
         Agent::Claude => {
             let perm = match mode {
-                Mode::ReadOnly => "default",
+                Mode::ReadOnly | Mode::Ask => "default",
                 Mode::Edit => "acceptEdits",
             };
             a.extend(["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", perm].map(String::from));
@@ -435,7 +505,7 @@ pub fn arguments(agent: Agent, mode: Mode, resume: Option<&str>) -> Vec<String> 
         }
         Agent::Codex => {
             let sandbox = match mode {
-                Mode::ReadOnly => "sandbox_mode=read-only",
+                Mode::ReadOnly | Mode::Ask => "sandbox_mode=read-only",
                 Mode::Edit => "sandbox_mode=workspace-write",
             };
             a.push("exec".into());
@@ -450,6 +520,21 @@ pub fn arguments(agent: Agent, mode: Mode, resume: Option<&str>) -> Vec<String> 
         }
     }
     a
+}
+
+/// Whether process `pid` is still running.
+fn process_alive(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return true;
+    }
+    if cfg!(windows) {
+        let mut cmd = Command::new("tasklist");
+        cmd.args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]);
+        no_window(&mut cmd);
+        cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\""))).unwrap_or(false)
+    } else {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
 }
 
 #[cfg(windows)]
@@ -544,10 +629,20 @@ mod tests {
         assert_eq!(events.iter().map(|l| l.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert_eq!(host.events(&id, 2).unwrap().0.len(), 1);
 
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&ended);
+        host.set_on_turn_end(move |m| lock(&seen).push(m.status));
         host.send(&id, "Again", "pc").unwrap();
         wait_idle(&host, &id);
         assert_eq!(host.events(&id, 3).unwrap().0[0].event, Event::User { text: "Again".into(), from: "pc".into() });
         assert_eq!(host.sessions().len(), 1);
+        for _ in 0..100 {
+            if !lock(&ended).is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(*lock(&ended), vec![Status::Idle]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -571,6 +666,27 @@ mod tests {
         let id = host.start(Agent::Claude, &dir, "x", Mode::ReadOnly, "pc").unwrap();
         assert_eq!(wait_idle(&host, &id).status, Status::Failed);
         assert!(host.send(&id, "  ", "pc").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_session_another_live_process_runs_is_left_alone() {
+        let dir = tmp("alive");
+        let host = Host::with_finder(&dir, Box::new(|_| None));
+        let id = host.start(Agent::Claude, &dir, "x", Mode::ReadOnly, "pc").unwrap();
+        wait_idle(&host, &id);
+        // Pretend this live process is in the middle of a turn, then a second host opens the folder.
+        host.update(&id, |m| {
+            m.status = Status::Working;
+            m.host_pid = Some(std::process::id());
+        })
+        .unwrap();
+        let _second = Host::with_finder(&dir, Box::new(|_| None));
+        assert_eq!(host.meta(&id).unwrap().status, Status::Working);
+        // A process that has gone: the session was cut off.
+        host.update(&id, |m| m.host_pid = Some(u32::MAX - 7)).unwrap();
+        let _third = Host::with_finder(&dir, Box::new(|_| None));
+        assert_eq!(host.meta(&id).unwrap().status, Status::Stopped);
         let _ = fs::remove_dir_all(&dir);
     }
 

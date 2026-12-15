@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, Stroke};
 use serde_json::{json, Value};
+use talkee_agents::approvals::Ask;
 use talkee_agents::{Agent, AgentInfo, Event, Logged, Meta, Mode, Status};
 
 use crate::window::{AMBER, DIM, FAINT, GREEN, LINE, PANEL, RED};
@@ -44,7 +45,7 @@ fn call(port: u16, token: &str, op: &str, body: Value) -> Result<Value, String> 
 enum Reply {
     Agents(Vec<AgentInfo>),
     Sessions(Vec<Meta>),
-    Events { id: String, events: Vec<Logged>, session: Meta },
+    Events { id: String, events: Vec<Logged>, session: Meta, pending: Vec<Ask> },
     Started(String),
     Done,
     Error(String),
@@ -61,6 +62,8 @@ pub struct AgentsPanel {
     open: Option<String>,
     session: Option<Meta>,
     events: Vec<Logged>,
+    /// Questions the open session is waiting on.
+    pending: Vec<Ask>,
     polled: Option<Instant>,
     asking: bool,
     /// The new-session form.
@@ -68,7 +71,7 @@ pub struct AgentsPanel {
     agent: Agent,
     folder: String,
     prompt: String,
-    edit: bool,
+    mode: Mode,
     picking: Option<Arc<Mutex<Option<Option<std::path::PathBuf>>>>>,
     /// The next message in the open session.
     draft: String,
@@ -87,13 +90,14 @@ impl AgentsPanel {
             open: None,
             session: None,
             events: Vec::new(),
+            pending: Vec::new(),
             polled: None,
             asking: false,
             form: false,
             agent: Agent::Claude,
             folder: String::new(),
             prompt: String::new(),
-            edit: false,
+            mode: Mode::Ask,
             picking: None,
             draft: String::new(),
             error: None,
@@ -116,7 +120,12 @@ impl AgentsPanel {
                         serde_json::from_value(v["events"].clone()),
                         serde_json::from_value(v["session"].clone()),
                     ) {
-                        (Ok(events), Ok(session)) => Reply::Events { id, events, session },
+                        (Ok(events), Ok(session)) => Reply::Events {
+                            id,
+                            events,
+                            session,
+                            pending: serde_json::from_value(v["pending"].clone()).unwrap_or_default(),
+                        },
                         _ => Reply::Error("the answer could not be read".into()),
                     },
                     "agents.start" => Reply::Started(v["id"].as_str().unwrap_or("").to_owned()),
@@ -142,9 +151,10 @@ impl AgentsPanel {
                     self.agents = a;
                 }
                 Reply::Sessions(s) => self.sessions = s,
-                Reply::Events { id, events, session } => {
+                Reply::Events { id, events, session, pending } => {
                     self.asking = false;
                     if self.open.as_deref() == Some(id.as_str()) {
+                        self.pending = pending;
                         let last = self.events.last().map_or(0, |l| l.seq);
                         self.events.extend(events.into_iter().filter(|l| l.seq > last));
                         self.session = Some(session);
@@ -194,6 +204,7 @@ impl AgentsPanel {
         self.open = Some(id);
         self.session = None;
         self.events.clear();
+        self.pending.clear();
         self.polled = None;
         self.asking = false;
         self.draft.clear();
@@ -348,11 +359,21 @@ fn list_view(ui: &mut egui::Ui, p: &mut AgentsPanel) {
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
-        ui.checkbox(&mut p.edit, "Can edit files (off: it can only read and look)");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut p.mode, Mode::ReadOnly, "Read only");
+            ui.radio_value(&mut p.mode, Mode::Ask, "Ask me first");
+            ui.radio_value(&mut p.mode, Mode::Edit, "Can edit files");
+        });
+        let hint = match p.mode {
+            Mode::ReadOnly => "It can read and look, nothing more.",
+            Mode::Ask => "It asks you here (or on your phone) before it edits or runs anything. Claude Code only.",
+            Mode::Edit => "It edits files in that folder without asking.",
+        };
+        ui.label(egui::RichText::new(hint).color(FAINT).size(11.5));
         ui.horizontal(|ui| {
             let ready = !p.folder.trim().is_empty() && !p.prompt.trim().is_empty();
             if ui.add_enabled(ready, egui::Button::new("Start")).clicked() {
-                let mode = if p.edit { Mode::Edit } else { Mode::ReadOnly };
+                let mode = p.mode;
                 p.error = None;
                 p.ask(
                     "agents.start",
@@ -383,7 +404,11 @@ fn session_view(ui: &mut egui::Ui, p: &mut AgentsPanel) {
                         "{} \u{b7} {} \u{b7} {} \u{b7} {}",
                         s.agent.label(),
                         status_word(s.status),
-                        if s.mode == Mode::Edit { "can edit" } else { "read only" },
+                        match s.mode {
+                            Mode::Edit => "can edit",
+                            Mode::Ask => "asks first",
+                            Mode::ReadOnly => "read only",
+                        },
                         s.cwd
                     ))
                     .color(DIM)
@@ -414,6 +439,31 @@ fn session_view(ui: &mut egui::Ui, p: &mut AgentsPanel) {
     });
     if allow {
         p.send("Go ahead, you may edit files now.".into(), true);
+    }
+    let mut answered = None;
+    for q in &p.pending {
+        ui.add_space(6.0);
+        Frame::default()
+            .stroke(Stroke::new(1.0_f32, AMBER.gamma_multiply(0.7)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("It wants to:").color(DIM).size(12.0));
+                ui.label(egui::RichText::new(format!("{} {}", q.tool, q.detail)).monospace().size(12.5));
+                ui.horizontal(|ui| {
+                    if ui.button("Allow").clicked() {
+                        answered = Some((q.rid.clone(), true));
+                    }
+                    if ui.button("Deny").clicked() {
+                        answered = Some((q.rid.clone(), false));
+                    }
+                });
+            });
+    }
+    if let (Some((rid, allow)), Some(id)) = (answered, p.open.clone()) {
+        p.pending.retain(|q| q.rid != rid);
+        p.ask("agents.approve", json!({"id": id, "rid": rid, "allow": allow}));
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {

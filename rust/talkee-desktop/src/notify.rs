@@ -57,6 +57,38 @@ pub fn clipboard_received(from: &str, text: &str) {
     }
 }
 
+/// Title and line for a finished agent turn.
+pub fn turn_words(m: &talkee_agents::Meta) -> (String, String) {
+    use talkee_agents::Status;
+    let agent = m.agent.label();
+    let title = match m.status {
+        Status::Failed => format!("{agent} failed"),
+        Status::Stopped => format!("{agent} stopped"),
+        _ => format!("{agent} finished"),
+    };
+    let short: String = m.title.chars().take(60).collect();
+    let line = if m.last.is_empty() || m.status != Status::Idle {
+        short
+    } else {
+        format!("{short}: {}", m.last.chars().take(100).collect::<String>())
+    };
+    (title, line)
+}
+
+/// "Claude Code finished": shown when an agent turn on this PC ends. Clicking opens the Talkee window.
+#[cfg(windows)]
+pub fn turn_finished(m: &talkee_agents::Meta) {
+    use tauri_winrt_notification::Toast;
+    let (title, line) = turn_words(m);
+    let shown = Toast::new(APP_ID).title(&title).text1(&line).show();
+    if let Err(e) = shown {
+        println!("notify: could not show the toast ({e})");
+    }
+}
+
+#[cfg(not(windows))]
+pub fn turn_finished(_: &talkee_agents::Meta) {}
+
 /// The first line of `text`, at most 80 characters, then "Paste with Ctrl+V."
 pub fn preview(text: &str) -> String {
     let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
@@ -68,6 +100,18 @@ pub fn preview(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_turn_toast_names_the_agent_and_the_task() {
+        let m: talkee_agents::Meta = serde_json::from_value(serde_json::json!({
+            "id": "ab", "agent": "claude", "cwd": "E:\\x", "title": "Fix the header", "mode": "read_only",
+            "status": "idle", "created": 0, "updated": 0, "last": "Done, the header is fixed."
+        }))
+        .unwrap();
+        assert_eq!(turn_words(&m), ("Claude Code finished".into(), "Fix the header: Done, the header is fixed.".into()));
+        let failed = talkee_agents::Meta { status: talkee_agents::Status::Failed, ..m };
+        assert_eq!(turn_words(&failed), ("Claude Code failed".into(), "Fix the header".into()));
+    }
 
     #[test]
     fn the_clipboard_toast_shows_the_start_of_the_text() {

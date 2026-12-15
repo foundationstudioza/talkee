@@ -169,7 +169,9 @@ Run Claude Code or Codex on your PC and follow or steer them from any device. PC
 in the Talkee window. Phone: the robot icon next to a PC or server. Command line: `talkee agents
 start "what to do"` in a folder (`--edit` to let it change files, `--on <device>` to run it
 elsewhere), `talkee agents sessions`, `send`, `show`, `stop`. A session starts read-only; when the
-agent is refused an edit, *Let it edit and try again* allows it.
+agent is refused an edit, *Let it edit and try again* allows it. In *Ask me first* mode (Claude Code), it
+stops before each edit or command and waits for Allow or Deny on the PC or the phone. When a turn
+ends, the PC shows a notification.
 
 ## How it works
 

@@ -40,6 +40,8 @@ void main() {
             {'id': 'claude', 'name': 'Claude Code', 'version': '2'},
             {'id': 'codex', 'name': 'Codex', 'version': '1'},
           ]);
+        case 'agents.approve':
+          return jsonEncode({});
         case 'agents.start':
           return jsonEncode({'id': 'ab12'});
         case 'agents.send':
@@ -60,6 +62,11 @@ void main() {
             'events': all.where((e) => (e['seq'] as int) > after).toList(),
             'more': false,
             'session': session(),
+            'pending': status == 'asking'
+                ? [
+                    {'rid': 'r1', 'tool': 'Bash', 'detail': 'npm test', 'at': 0},
+                  ]
+                : [],
           });
       }
       return null;
@@ -88,7 +95,7 @@ void main() {
     expect(start['agent'], 'codex');
     expect(start['cwd'], r'E:\work\site');
     expect(start['prompt'], 'Fix the header');
-    expect(start['mode'], 'read_only');
+    expect(start['mode'], 'ask');
   });
 
   testWidgets('a session shows the transcript and can be allowed to edit', (tester) async {
@@ -103,6 +110,21 @@ void main() {
     final send = calls.singleWhere((c) => c['op'] == 'agents.send');
     expect(send['mode'], 'edit');
     expect(send['id'], 'ab12');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a question from the agent can be allowed from the phone', (tester) async {
+    status = 'asking';
+    await tester.pumpWidget(const MaterialApp(home: SessionScreen(device: 'pc', id: 'ab12')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Bash npm test'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('allow-ask-r1')));
+    await tester.tap(find.byKey(const Key('allow-ask-r1')));
+    await tester.pump(const Duration(milliseconds: 100));
+    final approve = calls.singleWhere((c) => c['op'] == 'agents.approve');
+    expect(approve, {'op': 'agents.approve', 'id': 'ab12', 'rid': 'r1', 'allow': true});
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

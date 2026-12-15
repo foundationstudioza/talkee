@@ -6,6 +6,7 @@
 //! the mesh (`agents.*`, see [`Host::handle`]). Execution stays on this device: a phone only sends
 //! prompts and reads events.
 
+pub mod approvals;
 pub mod detect;
 pub mod events;
 pub mod host;

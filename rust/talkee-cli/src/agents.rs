@@ -35,6 +35,9 @@ enum AgentsCommand {
         /// Let the agent edit files there. Without it, it can only read.
         #[arg(long)]
         edit: bool,
+        /// Ask before anything beyond reading (Claude Code): answer with `talkee agents approve`.
+        #[arg(long, conflicts_with = "edit")]
+        ask: bool,
         prompt: String,
     },
     /// Send a session its next message and follow the turn.
@@ -49,6 +52,13 @@ enum AgentsCommand {
     Show { id: String },
     /// Stop the turn that is running.
     Stop { id: String },
+    /// Allow what a session in ask mode is waiting to do.
+    Approve { id: String, rid: String },
+    /// Refuse it.
+    Deny { id: String, rid: String },
+    /// Serves the approval tool to Claude Code (started by Talkee itself).
+    #[command(hide = true)]
+    ApprovalMcp { dir: PathBuf },
 }
 
 /// Either the agent host in this process or one on another device.
@@ -67,9 +77,18 @@ impl Target {
 }
 
 pub fn run(args: AgentsArgs) -> Result<()> {
+    if let AgentsCommand::ApprovalMcp { dir } = &args.command {
+        return talkee_agents::approvals::serve(dir);
+    }
     let store = Store::open()?;
     let mut target = match &args.on {
-        None => Target::Here(Host::new(store.root())),
+        None => {
+            let host = Host::new(store.root());
+            if let Ok(me) = std::env::current_exe() {
+                host.set_approval_server(me, vec!["agents".into(), "approval-mcp".into()]);
+            }
+            Target::Here(host)
+        }
         Some(who) => {
             let mut resolve =
                 |id: &str, t: Duration| talkee_discovery::mesh::resolve_mesh_peer(id, t);
@@ -97,7 +116,7 @@ pub fn run(args: AgentsArgs) -> Result<()> {
                 println!("{}  {:<7} {:<8} {}  ({})", m.id, m.agent.command(), status_word(m.status), m.title, m.cwd);
             }
         }
-        AgentsCommand::Start { agent, cwd, edit, prompt } => {
+        AgentsCommand::Start { agent, cwd, edit, ask, prompt } => {
             let agent = Agent::parse(&agent).context("which agent? claude or codex")?;
             let cwd = match cwd {
                 Some(c) => c,
@@ -105,7 +124,13 @@ pub fn run(args: AgentsArgs) -> Result<()> {
                 None => bail!("with --on, say which folder there with --cwd"),
             };
             let cwd = if args.on.is_none() { std::fs::canonicalize(&cwd).unwrap_or(cwd) } else { cwd };
-            let mode = if edit { Mode::Edit } else { Mode::ReadOnly };
+            let mode = if edit {
+                Mode::Edit
+            } else if ask {
+                Mode::Ask
+            } else {
+                Mode::ReadOnly
+            };
             let a = target.call(
                 "agents.start",
                 json!({"agent": agent.command(), "cwd": cwd.to_string_lossy().trim_start_matches(r"\\?\"), "prompt": prompt, "mode": mode}),
@@ -124,11 +149,20 @@ pub fn run(args: AgentsArgs) -> Result<()> {
             follow(&mut target, &id, last)?;
         }
         AgentsCommand::Show { id } => follow(&mut target, &id, 0)?,
+        AgentsCommand::Approve { id, rid } => answer(&mut target, &id, &rid, true)?,
+        AgentsCommand::Deny { id, rid } => answer(&mut target, &id, &rid, false)?,
+        AgentsCommand::ApprovalMcp { .. } => unreachable!("answered above"),
         AgentsCommand::Stop { id } => {
             target.call("agents.stop", json!({"id": id}))?;
             println!("Stopping.");
         }
     }
+    Ok(())
+}
+
+fn answer(target: &mut Target, id: &str, rid: &str, allow: bool) -> Result<()> {
+    target.call("agents.approve", json!({"id": id, "rid": rid, "allow": allow}))?;
+    println!("{}", if allow { "Allowed." } else { "Refused." });
     Ok(())
 }
 
@@ -159,12 +193,23 @@ fn fetch(target: &mut Target, id: &str, mut after: u64) -> Result<(Vec<Logged>, 
 
 /// Prints events as they come until the session stops working.
 fn follow(target: &mut Target, id: &str, mut after: u64) -> Result<()> {
+    let mut asked = std::collections::HashSet::new();
     loop {
         let a = target.call("agents.events", json!({"id": id, "after": after}))?;
         let events: Vec<Logged> = serde_json::from_value(a["events"].clone())?;
         for l in &events {
             print_event(&l.event);
             after = l.seq;
+        }
+        for q in a["pending"].as_array().into_iter().flatten() {
+            let rid = q["rid"].as_str().unwrap_or("");
+            if asked.insert(rid.to_owned()) {
+                println!(
+                    "  ? wants to use {} {}  (talkee agents approve {id} {rid}, or deny)",
+                    q["tool"].as_str().unwrap_or(""),
+                    q["detail"].as_str().unwrap_or("")
+                );
+            }
         }
         let meta: Meta = serde_json::from_value(a["session"].clone())?;
         if a["more"] == true {

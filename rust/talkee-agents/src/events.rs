@@ -85,6 +85,10 @@ fn str_of(v: &Value) -> String {
 }
 
 /// One line saying what a tool was used on: the command, the file, the pattern.
+pub fn detail_of(input: &Value) -> String {
+    detail(input)
+}
+
 fn detail(input: &Value) -> String {
     for key in ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"] {
         if let Some(s) = input[key].as_str() {

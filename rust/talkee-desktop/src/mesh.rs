@@ -52,7 +52,14 @@ pub struct PcHandler {
 pub fn agents_host_in(dir: &std::path::Path) -> Arc<talkee_agents::Host> {
     static HOSTS: std::sync::OnceLock<Mutex<HashMap<PathBuf, Arc<talkee_agents::Host>>>> = std::sync::OnceLock::new();
     let mut hosts = HOSTS.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(hosts.entry(dir.to_path_buf()).or_insert_with(|| talkee_agents::Host::new(dir)))
+    Arc::clone(hosts.entry(dir.to_path_buf()).or_insert_with(|| {
+        let host = talkee_agents::Host::new(dir);
+        host.set_on_turn_end(crate::notify::turn_finished);
+        if let Ok(me) = std::env::current_exe() {
+            host.set_approval_server(me, vec!["--approval-mcp".into()]);
+        }
+        host
+    }))
 }
 
 /// This PC's agent host, in its usual config folder.

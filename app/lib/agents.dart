@@ -208,7 +208,7 @@ class NewSessionScreen extends StatefulWidget {
 class _NewSessionScreenState extends State<NewSessionScreen> {
   List<Map>? _agents;
   String? _agent;
-  bool _edit = false;
+  String _mode = 'ask';
   bool _starting = false;
   String? _error;
   late final TextEditingController _folder = TextEditingController(text: _lastFolder[widget.device] ?? '');
@@ -257,7 +257,7 @@ class _NewSessionScreenState extends State<NewSessionScreen> {
         'agent': _agent,
         'cwd': folder,
         'prompt': prompt,
-        'mode': _edit ? 'edit' : 'read_only',
+        'mode': _mode,
       });
       _lastFolder[widget.device] = folder;
       if (mounted) Navigator.of(context).pop((a as Map)['id'] as String);
@@ -319,15 +319,24 @@ class _NewSessionScreenState extends State<NewSessionScreen> {
                 decoration: const InputDecoration(labelText: 'What should it do?', alignLabelWithHint: true),
               ),
               const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _edit,
-                onChanged: (v) => setState(() => _edit = v),
-                title: const Text('Can edit files'),
-                subtitle: const Text(
-                  'Off: it can only read and look. You can allow edits later.',
-                  style: TextStyle(color: Colors.white38, fontSize: 12),
-                ),
+              SegmentedButton<String>(
+                key: const Key('mode'),
+                segments: const [
+                  ButtonSegment(value: 'read_only', label: Text('Read only')),
+                  ButtonSegment(value: 'ask', label: Text('Ask me')),
+                  ButtonSegment(value: 'edit', label: Text('Can edit')),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (v) => setState(() => _mode = v.first),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                switch (_mode) {
+                  'read_only' => 'It can read and look, nothing more.',
+                  'edit' => 'It edits files in that folder without asking.',
+                  _ => 'It asks you before it edits or runs anything (Claude Code only).',
+                },
+                style: const TextStyle(color: Colors.white38, fontSize: 12),
               ),
               const SizedBox(height: 12),
               FilledButton(
@@ -360,6 +369,7 @@ class SessionScreen extends StatefulWidget {
 
 class _SessionScreenState extends State<SessionScreen> {
   final List<Map> _events = [];
+  List<Map> _pending = const [];
   AgentSession? _session;
   int _after = 0;
   String? _error;
@@ -402,6 +412,7 @@ class _SessionScreenState extends State<SessionScreen> {
           _events.addAll(fresh);
           if (fresh.isNotEmpty) _after = (fresh.last['seq'] as num).toInt();
           if (a['session'] is Map) _session = AgentSession.from(a['session'] as Map);
+          _pending = [for (final q in (a['pending'] as List? ?? const [])) if (q is Map) q];
         });
         if (fresh.isNotEmpty && atEnd) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -447,6 +458,42 @@ class _SessionScreenState extends State<SessionScreen> {
       if (mounted) setState(() => _sending = false);
     }
   }
+
+  Future<void> _answer(Map q, bool allow) async {
+    setState(() => _pending = [for (final p in _pending) if (p['rid'] != q['rid']) p]);
+    try {
+      await agentCall(widget.device, 'agents.approve', {'id': widget.id, 'rid': q['rid'], 'allow': allow});
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Not answered: ${_why(e)}.')));
+      }
+    }
+    _poll();
+  }
+
+  Widget _question(Map q) => Container(
+    key: Key('ask-${q['rid']}'),
+    margin: const EdgeInsets.symmetric(vertical: 6),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      border: Border.all(color: const Color(0xAAFBBF24)),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('It wants to:', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+        const SizedBox(height: 4),
+        Text('${q['tool']} ${q['detail'] ?? ''}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+        const SizedBox(height: 8),
+        Row(children: [
+          FilledButton(key: Key('allow-ask-${q['rid']}'), onPressed: () => _answer(q, true), child: const Text('Allow')),
+          const SizedBox(width: 8),
+          OutlinedButton(key: Key('deny-ask-${q['rid']}'), onPressed: () => _answer(q, false), child: const Text('Deny')),
+        ]),
+      ],
+    ),
+  );
 
   Future<void> _stop() async {
     try {
@@ -576,7 +623,11 @@ class _SessionScreenState extends State<SessionScreen> {
             Text(s?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
             if (s != null)
               Text(
-                '${s.agentName} · ${statusWord(s.status)} · ${s.mode == 'edit' ? 'can edit' : 'read only'}',
+                '${s.agentName} · ${statusWord(s.status)} · ${switch (s.mode) {
+                  'edit' => 'can edit',
+                  'ask' => 'asks first',
+                  _ => 'read only',
+                }}',
                 style: TextStyle(fontSize: 12, color: statusColour(s.status)),
               ),
           ],
@@ -597,6 +648,7 @@ class _SessionScreenState extends State<SessionScreen> {
                 children: [
                   for (final e in _events)
                     if (e['kind'] != 'tool_done') _event(e),
+                  for (final q in _pending) _question(q),
                   if (working)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 10),
