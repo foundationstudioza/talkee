@@ -545,6 +545,9 @@ agents.send   {id, prompt, mode?}          -> {}              refused while a tu
 agents.events {id, after}                  -> {events, more, session}
 agents.stop   {id}                         -> {}
 agents.approve {id, rid, allow}            -> {}              answers a question (mode ask)
+agents.attention                           -> [{id, name, title, status, updated, last, from, pending}]
+                                              sessions asking, working or changed in 10 minutes;
+                                              the phone asks every 20 s in the background
 ```
 
 Mode `ask` (Claude Code): Talkee starts Claude with `--permission-prompt-tool

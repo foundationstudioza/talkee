@@ -252,8 +252,8 @@ or needs an answer.
   window has an Agents card, the phone has sessions, a new-session form and a session screen;
   `talkee agents` on the command line. Tested for real on the PC with Claude Code (read, refused
   write, resume, edit) and Codex. Live approvals (mode `ask`, Claude Code) and a PC
-  notification when a turn ends were added the same day, tested for real. Still to do: phone
-  notifications while the app is closed, attachments from other devices, markdown in the
+  notification when a turn ends were added the same day, tested for real. Phone notifications
+  (questions with Allow / Deny, finished turns) followed. Still to do: attachments from other devices, markdown in the
   transcript, approvals for Codex (its app-server protocol).
 
 ## 5. The Linux server (checked 2026-11-12)

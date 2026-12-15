@@ -69,6 +69,8 @@
         </activity>
 
         <receiver android:name=".InstallReceiver" android:exported="false" />
+        <!-- Allow / Deny on an agent's question, from the notification. -->
+        <receiver android:name=".ApprovalReceiver" android:exported="false" />
 
         <service
             android:name=".CaptureService"

@@ -57,6 +57,7 @@ class CaptureService : Service() {
         holdLocks()
         TalkeeEngine.start(applicationContext)
         startCollecting()
+        startWatchingAgents()
         // Nothing to stream until the phone is paired, so no microphone notification either. A scan
         // pairs first and then starts this service again.
         if (!TalkeeEngine.hasLink()) stopSelf()
@@ -121,7 +122,27 @@ class CaptureService : Service() {
         }, "talkee-files").apply { isDaemon = true; start() }
     }
 
+    /** Agents on other devices, asked every 20 seconds: questions and finished turns (AgentWatch). */
+    private var watcher: Thread? = null
+
+    private fun startWatchingAgents() {
+        if (watcher != null) return
+        watcher = Thread({
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    if (MeshStore.peers(applicationContext).isNotEmpty()) {
+                        runCatching { AgentWatch.check(applicationContext) }
+                    }
+                    Thread.sleep(20_000)
+                }
+            } catch (_: InterruptedException) {
+                // Service stopped.
+            }
+        }, "talkee-agents").apply { isDaemon = true; start() }
+    }
+
     override fun onDestroy() {
+        watcher?.interrupt()
         collector?.interrupt()
         collector = null
         TalkeeEngine.stop()

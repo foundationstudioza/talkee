@@ -14,6 +14,8 @@
 //! agents.events {id, after}                   -> {events: [Logged], more, session: Meta}
 //! agents.stop   {id}                          -> {}
 //! agents.approve {id, rid, allow}             -> {}   answers a question from an `ask` session
+//! agents.attention                            -> [{id, name, title, status, updated, last, from, pending}]
+//!                                                sessions asking, working, or changed in 10 minutes
 //! ```
 //!
 //! `agents.events` also answers `pending`: questions waiting for a person ([`approvals::Ask`]).
@@ -321,6 +323,46 @@ impl Host {
         Ok(())
     }
 
+    /// Sessions someone may want to hear about: those waiting on a question, working, or changed in
+    /// the last ten minutes. Small, so a phone can ask often.
+    pub fn attention(&self) -> Vec<Value> {
+        let since = now().saturating_sub(600);
+        self.sessions()
+            .into_iter()
+            .filter_map(|m| {
+                let dir = self.dir(&m.id).ok()?;
+                let pending = approvals::pending(&dir);
+                if pending.is_empty() && m.status != Status::Working && m.updated < since {
+                    return None;
+                }
+                Some(json!({
+                    "id": m.id,
+                    "agent": m.agent,
+                    "name": m.agent.label(),
+                    "title": m.title,
+                    "status": m.status,
+                    "updated": m.updated,
+                    "last": m.last,
+                    "from": self.last_from(&m.id),
+                    "pending": pending,
+                }))
+            })
+            .collect()
+    }
+
+    /// Who sent the session's latest message.
+    fn last_from(&self, id: &str) -> String {
+        let text = self.dir(id).ok().and_then(|d| fs::read_to_string(d.join("events.jsonl")).ok()).unwrap_or_default();
+        text.lines()
+            .rev()
+            .filter_map(|l| serde_json::from_str::<Logged>(l).ok())
+            .find_map(|l| match l.event {
+                Event::User { from, .. } => Some(from),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     /// Changes what the session's agent may do from its next turn on.
     pub fn set_mode(&self, id: &str, mode: Mode) -> Result<()> {
         if lock(&self.running).contains_key(id) {
@@ -471,6 +513,7 @@ impl Host {
                 let pending = approvals::pending(&self.dir(id)?);
                 json!({ "events": events, "more": more, "session": self.meta(id)?, "pending": pending })
             }
+            "agents.attention" => json!(self.attention()),
             "agents.approve" => {
                 let id = id()?;
                 let rid = body["rid"].as_str().context("needs `rid`")?;
@@ -636,6 +679,9 @@ mod tests {
         wait_idle(&host, &id);
         assert_eq!(host.events(&id, 3).unwrap().0[0].event, Event::User { text: "Again".into(), from: "pc".into() });
         assert_eq!(host.sessions().len(), 1);
+        let att = host.attention();
+        assert_eq!(att.len(), 1);
+        assert_eq!(att[0]["from"], "pc");
         for _ in 0..100 {
             if !lock(&ended).is_empty() {
                 break;
