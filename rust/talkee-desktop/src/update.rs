@@ -281,7 +281,21 @@ fn download(asset: &Asset, version: &str) -> Result<PathBuf> {
         bail!("the installer's SHA-256 is {got}, not the {} the release promises", asset.sha256);
     }
     fs::rename(&partial, &path).context("keeping the verified installer")?;
+    remove_older(&dir, &path);
     Ok(path)
+}
+
+/// Deletes every other installer in the update folder: only the newest one is ever run, and each
+/// is several megabytes on a drive that may be nearly full.
+fn remove_older(dir: &std::path::Path, keep: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if p != keep && name.starts_with("Talkee-Setup-") && (name.ends_with(".exe") || name.ends_with(".part")) {
+            let _ = fs::remove_file(p);
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -291,6 +305,21 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_installer_is_kept() {
+        let dir = std::env::temp_dir().join(format!("talkee-update-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for n in ["Talkee-Setup-0.4.0.exe", "Talkee-Setup-0.5.0.part", "Talkee-Setup-0.5.0.exe", "notes.txt"] {
+            fs::write(dir.join(n), b"x").unwrap();
+        }
+        remove_older(&dir, &dir.join("Talkee-Setup-0.5.0.exe"));
+        let mut left: Vec<String> =
+            fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["Talkee-Setup-0.5.0.exe", "notes.txt"]);
+        fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn versions_compare_as_numbers_not_text() {
