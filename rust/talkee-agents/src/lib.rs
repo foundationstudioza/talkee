@@ -7,6 +7,7 @@
 //! prompts and reads events.
 
 pub mod approvals;
+pub mod codex_server;
 pub mod detect;
 pub mod events;
 pub mod host;

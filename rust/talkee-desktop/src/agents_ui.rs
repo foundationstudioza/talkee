@@ -377,7 +377,7 @@ fn list_view(ui: &mut egui::Ui, p: &mut AgentsPanel) {
         });
         let hint = match p.mode {
             Mode::ReadOnly => "It can read and look, nothing more.",
-            Mode::Ask => "It asks you here (or on your phone) before it edits or runs anything. Claude Code only.",
+            Mode::Ask => "It asks you here (or on your phone) before it edits or runs anything.",
             Mode::Edit => "It edits files in that folder without asking.",
         };
         ui.label(egui::RichText::new(hint).color(FAINT).size(11.5));

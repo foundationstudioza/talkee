@@ -69,12 +69,18 @@ fn now() -> u64 {
 
 /// Writes a question and waits for its answer. True means allowed.
 fn ask_and_wait(session_dir: &Path, tool: &str, input: &Value, wait: Duration) -> Result<bool> {
+    ask(session_dir, tool, &crate::events::detail_of(input), wait, &|| false)
+}
+
+/// Writes a question with its one-line `detail` and waits for its answer, up to `wait` or until
+/// `gone()` says nobody needs it any more. True means allowed.
+pub(crate) fn ask(session_dir: &Path, tool: &str, detail: &str, wait: Duration, gone: &dyn Fn() -> bool) -> Result<bool> {
     let dir = folder(session_dir);
     fs::create_dir_all(&dir)?;
     let mut raw = [0u8; 6];
     getrandom::getrandom(&mut raw).map_err(|e| anyhow::anyhow!("{e}"))?;
     let rid = hex::encode(raw);
-    let ask = Ask { rid: rid.clone(), tool: tool.to_owned(), detail: crate::events::detail_of(input), at: now() };
+    let ask = Ask { rid: rid.clone(), tool: tool.to_owned(), detail: detail.to_owned(), at: now() };
     fs::write(dir.join(format!("{rid}.ask.json")), serde_json::to_vec(&ask)?)?;
     let answer_path = dir.join(format!("{rid}.answer.json"));
     let start = Instant::now();
@@ -82,7 +88,7 @@ fn ask_and_wait(session_dir: &Path, tool: &str, input: &Value, wait: Duration) -
         if let Ok(bytes) = fs::read(&answer_path) {
             break serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v["allow"].as_bool()).unwrap_or(false);
         }
-        if start.elapsed() > wait {
+        if start.elapsed() > wait || gone() {
             break false;
         }
         std::thread::sleep(Duration::from_millis(250));

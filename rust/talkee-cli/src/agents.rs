@@ -35,7 +35,7 @@ enum AgentsCommand {
         /// Let the agent edit files there. Without it, it can only read.
         #[arg(long)]
         edit: bool,
-        /// Ask before anything beyond reading (Claude Code): answer with `talkee agents approve`.
+        /// Ask before anything beyond reading: answer with `talkee agents approve`.
         #[arg(long, conflicts_with = "edit")]
         ask: bool,
         prompt: String,

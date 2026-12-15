@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::approvals;
-use crate::events::{parse, Event, Logged};
+use crate::events::{parse, Event, Logged, Parsed};
 use crate::{detect, Agent, AgentInfo};
 use talkee_mesh::Peer;
 
@@ -52,7 +52,7 @@ pub enum Mode {
     /// Also edit files in the session's folder (and, for Codex, run commands sandboxed to it).
     Edit,
     /// Read freely; anything more is asked of the person, live, on any of their devices
-    /// ([`crate::approvals`]). Claude Code only; Codex treats it as read-only.
+    /// ([`crate::approvals`]); Codex through its app server ([`crate::codex_server`]).
     Ask,
 }
 
@@ -392,7 +392,15 @@ impl Host {
         let Some((program, mut args)) = (self.finder)(meta.agent) else {
             return fail(format!("{} is not installed on this device", meta.agent.label()));
         };
-        args.extend(arguments(meta.agent, meta.mode, meta.agent_session.as_deref()));
+        // Codex asks through its app server; everything else runs one headless turn.
+        let mut driver = (meta.agent == Agent::Codex && meta.mode == Mode::Ask).then(|| {
+            crate::codex_server::Driver::new(&meta.cwd, prompt, meta.agent_session.as_deref())
+        });
+        if driver.is_some() {
+            args.extend(crate::codex_server::arguments());
+        } else {
+            args.extend(arguments(meta.agent, meta.mode, meta.agent_session.as_deref()));
+        }
         let session_dir = self.root.join(id);
         approvals::clear(&session_dir);
         if meta.agent == Agent::Claude && meta.mode == Mode::Ask {
@@ -421,9 +429,23 @@ impl Host {
         if let Some(r) = lock(&self.running).get_mut(id) {
             *r = child.id();
         }
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(prompt.as_bytes());
+        // The app server keeps reading stdin until the turn is over; a headless agent reads the
+        // prompt and stdin closes.
+        let stdin = Arc::new(Mutex::new(child.stdin.take()));
+        let write = |msg: &Value| {
+            if let Some(w) = lock(&stdin).as_mut() {
+                let _ = writeln!(w, "{msg}").and_then(|_| w.flush());
+            }
+        };
+        match &driver {
+            Some(d) => write(&d.begin()),
+            None => {
+                if let Some(mut w) = lock(&stdin).take() {
+                    let _ = w.write_all(prompt.as_bytes());
+                }
+            }
         }
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let err_tail = Arc::new(Mutex::new(String::new()));
         let err_reader = child.stderr.take().map(|mut s| {
             let tail = Arc::clone(&err_tail);
@@ -438,7 +460,32 @@ impl Host {
         let mut ended = None;
         if let Some(out) = child.stdout.take() {
             for line in BufReader::new(out).lines().map_while(|l| l.ok()) {
-                let parsed = parse(meta.agent, &line);
+                let parsed = match driver.as_mut() {
+                    None => parse(meta.agent, &line),
+                    Some(d) => {
+                        let step = d.line(&line);
+                        for msg in &step.send {
+                            write(msg);
+                        }
+                        if let Some(q) = step.question {
+                            // Waits on the person in its own thread, so Codex's other messages
+                            // keep flowing; the answer goes back on the same stdin.
+                            let (stdin, over, dir) = (Arc::clone(&stdin), Arc::clone(&over), session_dir.clone());
+                            std::thread::spawn(move || {
+                                let gone = || over.load(std::sync::atomic::Ordering::Relaxed);
+                                let allow = approvals::ask(&dir, &q.tool, &q.detail, approvals::WAIT, &gone).unwrap_or(false);
+                                if let Some(w) = lock(&stdin).as_mut() {
+                                    let reply = crate::codex_server::Driver::answer(&q, allow);
+                                    let _ = writeln!(w, "{reply}").and_then(|_| w.flush());
+                                }
+                            });
+                        }
+                        if step.finished {
+                            lock(&stdin).take();
+                        }
+                        Parsed { events: step.events, session: step.session }
+                    }
+                };
                 if let Some(s) = parsed.session {
                     if meta.agent_session.as_deref() != Some(s.as_str()) {
                         let _ = self.update(id, |m| m.agent_session = Some(s));
@@ -456,6 +503,8 @@ impl Host {
                 }
             }
         }
+        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        lock(&stdin).take();
         let code = child.wait().ok().and_then(|s| s.code());
         if let Some(t) = err_reader {
             let _ = t.join();

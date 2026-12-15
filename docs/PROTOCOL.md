@@ -556,6 +556,11 @@ mcp__talkee__approve` and a one-tool MCP server (the Talkee program itself, hidd
 question into the session folder and waits; `agents.events` lists it under `pending: [{rid, tool,
 detail, at}]` until a device answers with `agents.approve`. No answer in 30 minutes is a no.
 
+Codex in mode `ask` runs as `codex app-server` (JSON-RPC on stdin/stdout) instead of `codex exec`:
+a read-only sandbox with approval policy `untrusted`. Its `item/commandExecution/requestApproval`
+and `item/fileChange/requestApproval` requests become the same `pending` questions, and the answer
+goes back as `accept` or `decline`. A later turn resumes the thread with `thread/resume`.
+
 Events: `user {text, from}`, `text {text}`, `tool {id, name, detail}`, `tool_done {id, ok,
 output}`, `denied {what}`, `note {text}`, `done {cost_usd?}`, `failed {message}`, each with
 `seq` (from 1) and `at`. A headless turn has no one to ask, so anything beyond the mode is refused

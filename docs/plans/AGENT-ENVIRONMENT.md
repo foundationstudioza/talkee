@@ -251,11 +251,11 @@ or needs an answer.
   `agents.*` over the mesh, read-only or edit mode. Served by the PC app and `talkeed`; the PC
   window has an Agents card, the phone has sessions, a new-session form and a session screen;
   `talkee agents` on the command line. Tested for real on the PC with Claude Code (read, refused
-  write, resume, edit) and Codex. Live approvals (mode `ask`, Claude Code) and a PC
-  notification when a turn ends were added the same day, tested for real. Phone notifications
-  (questions with Allow / Deny, finished turns) followed. Formatted replies and phone attachments (the file is sent
-  to the agent's computer, its saved path goes into the message) followed. The PC window got an Attach... button too. Still to do: from other devices, markdown in the
-  transcript, approvals for Codex (its app-server protocol).
+  write, resume, edit) and Codex. Live approvals (mode `ask`) and a PC notification when
+  a turn ends were added the same day, then phone notifications (questions with Allow / Deny,
+  finished turns), formatted replies, and attachments (the phone sends the file to the agent's
+  computer; the PC names a local file). Codex asks through its app server; both agents were
+  tested for real asking, being allowed, and resuming.
 
 ## 5. The Linux server (checked 2026-11-12)
 

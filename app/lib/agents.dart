@@ -336,7 +336,7 @@ class _NewSessionScreenState extends State<NewSessionScreen> {
                 switch (_mode) {
                   'read_only' => 'It can read and look, nothing more.',
                   'edit' => 'It edits files in that folder without asking.',
-                  _ => 'It asks you before it edits or runs anything (Claude Code only).',
+                  _ => 'It asks you before it edits or runs anything.',
                 },
                 style: const TextStyle(color: Colors.white38, fontSize: 12),
               ),
